@@ -1,0 +1,42 @@
+from ulid import ULID
+
+from contracts import ErrorCode, Event, EventType, now
+from harness.ports import DomainError, Repo, Row
+
+
+def ident(prefix: str) -> str:
+    return f"{prefix}_{ULID()}"
+
+
+async def one(repo: Repo, sql: str, *args: str) -> Row:
+    rows = await repo.query(sql, args)
+    if not rows:
+        raise DomainError(ErrorCode.NOT_FOUND, "记录不存在")
+    return rows[0]
+
+
+def event(
+    run: Row, kind: EventType, data: Row, source: str = "local", status: str | None = None
+) -> Event:
+    time = now()
+    span = data.get("span") or {}
+    return Event.model_validate(
+        {
+            "id": ident("ev"),
+            "task_id": run["task_id"],
+            "conversation_id": run["conversation_id"],
+            "run_id": run["run_id"],
+            "source": source,
+            "type": kind,
+            "created_at": time.isoformat(timespec="milliseconds"),
+            "timestamp_ms": int(time.timestamp() * 1000),
+            "span_id": span.get("id"),
+            "parent_span_id": span.get("parent_span_id"),
+            "relation": span.get("relation", "observed"),
+            "queued_at": span.get("queued_at"),
+            "started_at": span.get("started_at"),
+            "ended_at": span.get("ended_at"),
+            "status": status or span.get("status"),
+            "data": data,
+        }
+    )

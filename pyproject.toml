@@ -1,0 +1,17 @@
+[project]
+name = "evidence-harness"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.27,<1", "pydantic>=2.7,<3", "pydantic-settings>=2.7,<3", "python-ulid>=3,<4"]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "mypy"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 105
+exclude = ["harness/adapters/agentarts/vendor"]
+
+[tool.mypy]
+follow_imports = "silent"
+exclude = ["harness/adapters/agentarts/vendor"]

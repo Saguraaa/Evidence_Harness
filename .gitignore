@@ -1,0 +1,46 @@
+# 密钥与本地配置
+.env
+.env.*
+!.env.example
+.mcp.json
+
+# IDE 与 AI 工具的本地状态
+.idea/
+.vscode/
+.claude/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+
+# 包管理器缓存
+.uv-cache/
+.npm-cache/
+
+# 前端
+web/node_modules/
+web/dist/
+web/coverage/
+*.tsbuildinfo
+
+# 运行时数据：本地数据库、日志、MAS 清单比对快照
+.local/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+
+# 工作区标记目录（测试时如果在本仓库内生成）
+.evidence-harness/
