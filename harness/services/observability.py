@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from contracts import CaseSnapshot, Event, EventType, Span
 from harness.events.redact import redact
@@ -25,7 +25,7 @@ class Observability:
         )
         return public_event(Event.model_validate_json(row["json"]), row["path"], full=full)
 
-    async def stream(self, offset: str) -> AsyncIterator[str]:
+    async def stream(self, offset: str) -> AsyncGenerator[str, None]:
         while True:
             batch = await self.repo.events(offset)
             if batch:

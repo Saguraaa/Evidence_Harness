@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -11,18 +12,106 @@ from harness.events.redact import redact
 from harness.ports import Agent01Client, DomainError, Repo, Row, Statement
 from harness.settings import Settings
 
-from .case_fetch import CaseFetch, detect_cases, payload, text
-from .common import event, ident, one
+from .case_fetch import CaseFetch, detect_cases
+from .common import MalformedEvent, event, ident, need, one
 from .span_builder import millis
 
 LOG = logging.getLogger("harness")
+
+AGENT_EVENTS = frozenset(
+    {
+        EventType.DELTA,
+        EventType.FINAL,
+        EventType.ERROR,
+        EventType.TOOL_CALL,
+        EventType.TOOL_UPDATE,
+        EventType.TOOL_RESULT,
+        EventType.PROCESSING,
+        EventType.USAGE,
+        EventType.USAGE_SUMMARY,
+        EventType.CONTEXT_USAGE,
+        EventType.REASONING,
+        EventType.ASK,
+        EventType.PAUSED,
+        EventType.INTERRUPT_RESULT,
+        EventType.KEEPALIVE,
+    }
+)
+ASK_SOURCES = ("permission_interrupt", "confirm_interrupt", "ask_user_interrupt")
+FINAL_MODES = ("patch_segment", "replace_turn", "append")
+
+
+def classify(name: str) -> EventType:
+    # Agent01 may only produce official events; local event names (session.rotated, case.*) stay unknown.
+    try:
+        kind = EventType(name)
+    except ValueError:
+        return EventType.UNKNOWN
+    return kind if kind in AGENT_EVENTS else EventType.UNKNOWN
+
+
+def tool_ref(row: Row) -> str | None:
+    value = row.get("tool_call_id")
+    return value if isinstance(value, str) and value else None
+
+
+def check_questions(row: Row) -> None:
+    questions = need(row, list, "questions")
+    if not 1 <= len(questions) <= 4:
+        raise MalformedEvent("questions 应为 1–4 项")
+    for question in questions:
+        need(question, str, "question")
+        need(question, bool, "multi_select")
+        options = need(question, list, "options")
+        if len(options) > 4:
+            raise MalformedEvent("options 最多 4 项")
+        for option in options:
+            need(option, str, "label")
+
+
+@dataclass
+class Waiter:
+    request_id: str
+    source: str
+    span: Span
+    future: asyncio.Future[ResumeRequest]
+
+
+@dataclass
+class Turn:
+    """What one run has seen on the wire. Spans and detected cases survive a session replay; the rest restarts."""
+
+    tools: dict[str, Span] = field(default_factory=dict)
+    placeholders: dict[str, Span] = field(default_factory=dict)
+    associations: dict[str, tuple[Span, Span | None]] = field(default_factory=dict)
+    known: dict[str, str] = field(default_factory=dict)
+    packets: list[tuple[str, Row]] = field(default_factory=list)
+    deltas: str = ""
+    final: Row | None = None
+    error: str | None = None
+    agent_error: bool = False
+    ask: Row | None = None
+
+    def restart(self) -> None:
+        self.packets.clear()
+        self.deltas, self.final, self.error, self.agent_error, self.ask = "", None, None, False, None
+
+    def answer(self) -> str:
+        # Streamed text is the answer. chat.final.content is capped at 2048, so it only wins when nothing
+        # was streamed, or when it replaces the whole turn with a longer text.
+        if self.final is None:
+            return self.deltas
+        content, mode = self.final["content"], self.final["final_mode"]
+        if not self.deltas or (mode == "replace_turn" and len(content) > len(self.deltas)):
+            return content
+        return self.deltas
 
 
 class Runs:
     def __init__(self, repo: Repo, agent: Agent01Client, cases: CaseFetch, settings: Settings) -> None:
         self.repo, self.agent, self.cases, self.settings = repo, agent, cases, settings
         self.tasks: dict[str, asyncio.Task[None]] = {}
-        self.waiters: dict[str, tuple[str, asyncio.Future[ResumeRequest]]] = {}
+        self.waiters: dict[str, Waiter] = {}
         self.creating = asyncio.Lock()
         self.stop_reasons: dict[str, str] = {}
 
@@ -169,9 +258,11 @@ class Runs:
     async def resume(self, run_id: str, reply: ResumeRequest) -> Row:
         await self.row(run_id)
         pending = self.waiters.get(run_id)
-        if not pending or pending[0] != reply.request_id or pending[1].done():
+        if not pending or pending.request_id != reply.request_id or pending.future.done():
             raise DomainError(ErrorCode.CONFLICT, "该问题已失效或不是当前请求")
-        pending[1].set_result(reply)
+        if pending.source != reply.source:
+            raise DomainError(ErrorCode.BAD_REQUEST, f"source 应为 {pending.source}")
+        pending.future.set_result(reply)
         return await self.row(run_id)
 
     async def stop(self, run_id: str) -> Row:
@@ -227,225 +318,225 @@ class Runs:
             *stmts,
         )
 
+    async def ingest(
+        self, run: Row, root: Span, session: str, turn: Turn, name: str, row: Row
+    ) -> EventType:
+        """Record one official Agent01 event: its span (if any), case detection and the turn state."""
+        run_id = run["run_id"]
+        kind = classify(name)
+        turn.packets.append((name, row))
+        ts = int(now().timestamp() * 1000)
+        items: list[Statement] = [
+            (
+                "UPDATE agent_sessions SET last_active_at=? WHERE agentarts_session_id=?",
+                (iso(), session),
+            )
+        ]
+        if "request_id" in row:
+            items.append(
+                ("UPDATE runs SET request_id=? WHERE run_id=?", (str(row["request_id"]), run_id))
+            )
+        data: Row = {"payload": row, "agentarts_session_id": session, "user_id": run["user_id"]}
+        if kind == EventType.UNKNOWN:
+            data["event_name"] = name
+        span: Span | None = None
+        problem: str | None = None
+        tool_id: str | None = None
+        try:
+            if kind == EventType.DELTA:
+                turn.deltas += need(row, str, "content")
+            elif kind == EventType.FINAL:
+                content = need(row, str, "content")
+                mode = need(row, str, "final_mode")
+                if mode not in FINAL_MODES:
+                    raise MalformedEvent(f"final_mode 不是官方取值：{mode}")
+                turn.final = {"content": content, "final_mode": mode}
+            elif kind == EventType.ERROR:
+                turn.error, turn.agent_error = need(row, str, "error"), True
+            elif kind == EventType.TOOL_CALL:
+                call = need(row, dict, "tool_call")
+                label = need(call, str, "name")
+                arguments = need(call, dict, "arguments")
+                tool_id = tool_ref(call)
+                if tool_id is None:
+                    problem = "缺少 tool_call_id，无法配对"
+                elif tool_id in turn.tools:
+                    problem = f"tool_call_id 重复：{tool_id}"
+                else:
+                    span = Span(
+                        id=ident("sp"),
+                        parent_span_id=root.id,
+                        kind="tool",
+                        label=label,
+                        started_at=ts,
+                        data={"input": arguments, "agent_id": "Agent01 · " + label},
+                    )
+                    turn.tools[tool_id] = span
+                    if "run_eviroute_case" in label:
+                        turn.placeholders[tool_id] = Span(
+                            id=ident("sp"),
+                            parent_span_id=span.id,
+                            kind="case",
+                            label="案例执行中",
+                            started_at=ts,
+                        )
+            elif kind == EventType.TOOL_UPDATE:
+                progress = need(row, str, "status")
+                tool_id = tool_ref(row)
+                if tool_id is None:
+                    problem = "缺少 tool_call_id，无法配对"
+                elif tool_id not in turn.tools:
+                    problem = f"tool_call_id {tool_id} 没有对应的 tool_call"
+                elif progress == "error":
+                    span = turn.tools[tool_id]
+                    span.ended_at, span.status = ts, "error"
+                    span.data["error"] = row
+            elif kind == EventType.TOOL_RESULT:
+                result = need(row, str, "result")
+                need(row, str, "tool_name")
+                tool_id = tool_ref(row)
+                if tool_id is None:
+                    problem = "缺少 tool_call_id，无法配对"
+                elif tool_id not in turn.tools:
+                    problem = f"tool_call_id {tool_id} 没有对应的 tool_call"
+                else:
+                    span = turn.tools[tool_id]
+                    span.ended_at = ts
+                    span.status = "error" if span.status == "error" else "ok"
+                    span.data["output"] = result
+                    if "run_eviroute_case" in row["tool_name"]:
+                        mapped = detect_cases([(name, row)])
+                        for cid in mapped:
+                            p = turn.placeholders.get(tool_id)
+                            if p and any(pair[1] is p for pair in turn.associations.values()):
+                                p = None
+                            turn.associations[cid] = (span, p)
+                        if not mapped and (p := turn.placeholders.get(tool_id)):
+                            p.ended_at, p.status = ts, span.status
+            elif kind == EventType.USAGE:
+                meta = need(row, dict, "metadata")
+                model = need(meta, str, "usage_metadata", "model_name")
+                latency = need(meta, (int, float), "total_latency_ms")
+                span = Span(
+                    id=ident("sp"),
+                    parent_span_id=root.id,
+                    kind="model",
+                    label=model,
+                    started_at=ts - max(0, round(latency)),
+                    ended_at=ts,
+                    status="ok",
+                    data={"agent_id": "Agent01 · 模型", "usage": meta},
+                )
+            elif kind == EventType.ASK:
+                request = need(row, str, "request_id")
+                source = need(row, str, "source")
+                if source not in ASK_SOURCES:
+                    raise MalformedEvent(f"source 不是官方取值：{source}")
+                check_questions(row)
+                span = Span(
+                    id=ident("sp"),
+                    parent_span_id=root.id,
+                    kind="wait",
+                    label="等待用户",
+                    started_at=ts,
+                    data={"questions": row["questions"], "source": source},
+                )
+                turn.ask = row
+                self.waiters[run_id] = Waiter(
+                    request, source, span, asyncio.get_running_loop().create_future()
+                )
+                items.append(("UPDATE runs SET status='waiting' WHERE run_id=?", (run_id,)))
+        except MalformedEvent as exc:
+            turn.error, turn.agent_error = f"{name} {exc}", False
+            data["error"] = turn.error
+            await self.repo.emit(event(run, kind, data, "agent01", "error"), *items)
+            return kind
+        if span:
+            data["span"] = span.model_dump()
+        status = "error" if kind == EventType.ERROR else None
+        if problem:
+            data["error"], status = f"{name} {problem}", "error"
+        await self.repo.emit(event(run, kind, data, "agent01", status), *items)
+        if kind == EventType.TOOL_CALL and span and tool_id in turn.placeholders:
+            await self.repo.emit(
+                event(
+                    run, EventType.RUNNING, {"span": turn.placeholders[tool_id].model_dump()}, "mas_mcp"
+                )
+            )
+        if (
+            kind == EventType.TOOL_RESULT
+            and tool_id
+            and (p := turn.placeholders.get(tool_id))
+            and p.ended_at is not None
+        ):
+            await self.repo.emit(event(run, EventType.RUNNING, {"span": p.model_dump()}, "mas_mcp"))
+        if kind in (EventType.DELTA, EventType.FINAL, EventType.TOOL_RESULT):
+            for cid, method in detect_cases(turn.packets).items():
+                if cid in turn.known and (turn.known[cid] == method or method == "text"):
+                    continue
+                turn.known[cid] = method
+                anchor, placeholder = turn.associations.get(cid, (None, None))
+                stmt = (
+                    "INSERT INTO run_cases VALUES (?,?,?,'pending',NULL) ON CONFLICT(run_id,case_id) DO UPDATE SET detected_by=excluded.detected_by",
+                    (run_id, cid, method),
+                )
+                await self.repo.emit(
+                    event(
+                        run,
+                        EventType.DETECTED,
+                        {
+                            "case_id": cid,
+                            "detected_by": method,
+                            "anchor": anchor.model_dump() if anchor else None,
+                            "placeholder": placeholder.model_dump() if placeholder else None,
+                        },
+                    ),
+                    stmt,
+                )
+        return kind
+
     async def execute(self, run: Row, root: Span, query: str) -> None:
         run_id = run["run_id"]
-        answer = ""
-        packets: list[tuple[str, Row]] = []
-        tools: dict[str, Span] = {}
-        placeholders: dict[str, Span] = {}
-        associations: dict[str, tuple[Span, Span | None]] = {}
-        known: dict[str, str] = {}
-        error: str | None = None
+        turn = Turn()
         try:
             for attempt in range(2):
                 session, rotated = await self.session(run, root, bool(attempt))
                 body: Row = {"query": await self.envelope(run, query) if rotated else query}
-                answer = ""
-                packets.clear()
-                final_seen = False
-                error = None
+                turn.restart()
                 while True:
-                    ask: Row | None = None
+                    turn.ask = None
                     async for name, raw in self.agent.stream(session, run["user_id"], body):
-                        row = payload(raw)
-                        try:
-                            kind = EventType(name)
-                            if not (name.startswith("chat.") or kind == EventType.CONTEXT_USAGE):
-                                kind = EventType.UNKNOWN
-                        except ValueError:
-                            kind = EventType.UNKNOWN
-                        packets.append((name, raw))
-                        ts = int(now().timestamp() * 1000)
-                        request = row.get("request_id")
-                        items: list[Statement] = [
-                            (
-                                "UPDATE agent_sessions SET last_active_at=? WHERE agentarts_session_id=?",
-                                (iso(), session),
-                            )
-                        ]
-                        if request:
-                            items.append(
-                                ("UPDATE runs SET request_id=? WHERE run_id=?", (str(request), run_id))
-                            )
-                        data: Row = {
-                            "payload": raw,
-                            "agentarts_session_id": session,
-                            "user_id": run["user_id"],
-                        }
-                        if kind == EventType.UNKNOWN:
-                            data["event_name"] = name
-                        tool_id = str(
-                            row.get("tool_call_id") or row.get("id") or row.get("tool_name") or ""
-                        )
-                        span: Span | None = None
-                        if kind == EventType.TOOL_CALL:
-                            label = str(row.get("tool_name") or row.get("name") or "工具调用")
-                            span = Span(
-                                id=ident("sp"),
-                                parent_span_id=root.id,
-                                kind="tool",
-                                label=label,
-                                started_at=ts,
-                                data={
-                                    "input": row.get("arguments", row.get("input")),
-                                    "agent_id": "Agent01 · " + label,
-                                },
-                            )
-                            tools[tool_id] = span
-                            if "run_eviroute_case" in label:
-                                placeholders[tool_id] = Span(
-                                    id=ident("sp"),
-                                    parent_span_id=span.id,
-                                    kind="case",
-                                    label="案例执行中",
-                                    started_at=ts,
-                                )
-                        elif kind in (EventType.TOOL_RESULT, EventType.TOOL_UPDATE) and tool_id in tools:
-                            candidate = tools[tool_id]
-                            if kind == EventType.TOOL_RESULT or row.get("status") == "error":
-                                span = candidate
-                                span.ended_at = ts
-                                span.status = (
-                                    "error"
-                                    if candidate.status == "error" or row.get("status") == "error"
-                                    else "ok"
-                                )
-                                span.data["output" if kind == EventType.TOOL_RESULT else "error"] = (
-                                    row.get("result", row.get("output", row))
-                                )
-                                if kind == EventType.TOOL_RESULT and "run_eviroute_case" in span.label:
-                                    mapped = detect_cases([(name, {**row, "tool_name": span.label})])
-                                    for cid in mapped:
-                                        p = placeholders.get(tool_id)
-                                        if p and any(pair[1] is p for pair in associations.values()):
-                                            p = None
-                                        associations[cid] = (span, p)
-                                    if not mapped and (p := placeholders.get(tool_id)):
-                                        p.ended_at, p.status = ts, span.status
-                        elif kind == EventType.USAGE:
-                            usage = row.get("usage_metadata", row.get("usage", row))
-                            latency = usage.get("total_latency_ms") if isinstance(usage, dict) else None
-                            span = Span(
-                                id=ident("sp"),
-                                parent_span_id=root.id,
-                                kind="model",
-                                label=str(row.get("model") or "模型调用"),
-                                started_at=ts - max(0, round(latency or 0)),
-                                ended_at=ts,
-                                status="ok",
-                                data={"agent_id": "Agent01 · 模型", "usage": usage},
-                            )
-                        elif kind == EventType.ASK:
-                            ask = row
-                            if request:
-                                self.waiters[run_id] = (
-                                    str(request),
-                                    asyncio.get_running_loop().create_future(),
-                                )
-                            span = Span(
-                                id=ident("sp"),
-                                parent_span_id=root.id,
-                                kind="wait",
-                                label="等待用户",
-                                started_at=ts,
-                                data={"questions": row.get("questions")},
-                            )
-                            items.append(("UPDATE runs SET status='waiting' WHERE run_id=?", (run_id,)))
-                        if span:
-                            data["span"] = span.model_dump()
-                        await self.repo.emit(
-                            event(
-                                run, kind, data, "agent01", "error" if kind == EventType.ERROR else None
-                            ),
-                            *items,
-                        )
-                        if kind == EventType.TOOL_CALL and tool_id in placeholders:
-                            await self.repo.emit(
-                                event(
-                                    run,
-                                    EventType.RUNNING,
-                                    {"span": placeholders[tool_id].model_dump()},
-                                    "mas_mcp",
-                                )
-                            )
-                        if (
-                            kind == EventType.TOOL_RESULT
-                            and (p := placeholders.get(tool_id))
-                            and p.ended_at is not None
-                        ):
-                            await self.repo.emit(
-                                event(run, EventType.RUNNING, {"span": p.model_dump()}, "mas_mcp")
-                            )
-                        if kind in (EventType.DELTA, EventType.FINAL, EventType.TOOL_RESULT):
-                            if kind == EventType.DELTA:
-                                answer += text(row)
-                            elif kind == EventType.FINAL:
-                                answer = text(row) or answer
-                                final_seen = True
-                            if kind == EventType.TOOL_RESULT and tool_id in tools:
-                                packets[-1] = (
-                                    name,
-                                    {**row, "tool_name": row.get("tool_name") or tools[tool_id].label},
-                                )
-                            for cid, method in detect_cases(packets).items():
-                                if cid in known and (known[cid] == method or method == "text"):
-                                    continue
-                                known[cid] = method
-                                anchor, placeholder = associations.get(cid, (None, None))
-                                stmt = (
-                                    "INSERT INTO run_cases VALUES (?,?,?,'pending',NULL) ON CONFLICT(run_id,case_id) DO UPDATE SET detected_by=excluded.detected_by",
-                                    (run_id, cid, method),
-                                )
-                                await self.repo.emit(
-                                    event(
-                                        run,
-                                        EventType.DETECTED,
-                                        {
-                                            "case_id": cid,
-                                            "detected_by": method,
-                                            "anchor": anchor.model_dump() if anchor else None,
-                                            "placeholder": placeholder.model_dump()
-                                            if placeholder
-                                            else None,
-                                        },
-                                    ),
-                                    stmt,
-                                )
-                        if kind == EventType.ERROR:
-                            error = text(row) or json.dumps(row, ensure_ascii=False)
+                        kind = await self.ingest(run, root, session, turn, name, raw)
+                        if turn.error or (kind == EventType.PAUSED and turn.ask):
                             break
-                        if kind == EventType.PAUSED and ask:
-                            break
-                    if error or final_seen or not ask:
+                    if turn.error or turn.final is not None or not turn.ask:
                         break
-                    if run_id not in self.waiters:
-                        error = "交互事件缺少 request_id"
-                        break
-                    reply = await self.waiters[run_id][1]
+                    waiter = self.waiters[run_id]
+                    reply = await waiter.future
                     self.waiters.pop(run_id, None)
-                    evs = await self.repo.events(conversation=run["conversation_id"])
-                    waiting = next(
-                        e for e in reversed(evs) if e.run_id == run_id and e.type == EventType.ASK
-                    )
-                    wait = Span.model_validate(waiting.data["span"])
-                    wait.ended_at, wait.status = int(now().timestamp() * 1000), "ok"
+                    waiter.span.ended_at, waiter.span.status = int(now().timestamp() * 1000), "ok"
                     await self.repo.emit(
                         event(
                             run,
                             EventType.ANSWERED,
-                            {"span": wait.model_dump(), "answers": reply.answers},
+                            {
+                                "span": waiter.span.model_dump(),
+                                "status": reply.status,
+                                "source": reply.source,
+                                "answers": [a.model_dump(exclude_none=True) for a in reply.answers],
+                            },
                         ),
                         ("UPDATE runs SET status='running' WHERE run_id=?", (run_id,)),
                     )
-                    body = reply.model_dump(exclude={"contract_version"})
-                if not (error and self.expired(error) and attempt == 0):
-                    if not error and not final_seen:
-                        error = "连接结束前未收到 chat.final"
+                    body = reply.model_dump(exclude={"contract_version"}, exclude_none=True)
+                if not (turn.error and turn.agent_error and self.expired(turn.error) and attempt == 0):
+                    if not turn.error and turn.final is None:
+                        turn.error = "连接结束前未收到 chat.final"
                     break
-            if error:
-                await self.finish(run, root, "error", reason=redact(error))
+            if turn.error:
+                await self.finish(run, root, "error", reason=redact(turn.error))
             else:
-                await self.finish(run, root, "ok", answer)
+                await self.finish(run, root, "ok", turn.answer())
             await self.cases.fetch(run)
         except asyncio.CancelledError:
             if (await self.row(run_id))["status"] in ("running", "waiting"):

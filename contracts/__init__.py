@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class MessageContract(BaseModel):
@@ -33,7 +33,7 @@ class EventType(StrEnum):
     ASK = "chat.ask_user_question"
     PAUSED = "chat.invocation_paused"
     INTERRUPT_RESULT = "chat.interrupt_result"
-    KEEPALIVE = "chat.keepalive"
+    KEEPALIVE = "keepalive"
     UNKNOWN = "agent01.event"
     ROTATED = "session.rotated"
     DETECTED = "case.detected"
@@ -176,11 +176,24 @@ class SendMessage(MessageContract):
     query: str = Field(min_length=1)
 
 
+class ResumeAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    selected_options: list[str]
+    custom_input: str | None = None
+
+
 class ResumeRequest(MessageContract):
+    model_config = ConfigDict(extra="forbid")
     request_id: str
-    status: str = "success"
-    source: str = "ask_user_question"
-    answers: dict[str, Any]
+    status: Literal["answered", "skipped"]
+    source: Literal["permission_interrupt", "confirm_interrupt", "ask_user_interrupt"]
+    answers: list[ResumeAnswer] = Field(max_length=4)
+
+    @model_validator(mode="after")
+    def answered_needs_answers(self) -> Self:
+        if self.status == "answered" and not self.answers:
+            raise ValueError("status=answered 时 answers 至少 1 项")
+        return self
 
 
 class GraphNode(MessageContract):

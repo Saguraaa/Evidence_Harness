@@ -1,7 +1,26 @@
+from typing import Any
+
 from ulid import ULID
 
 from contracts import ErrorCode, Event, EventType, now
 from harness.ports import DomainError, Repo, Row
+
+
+class MalformedEvent(DomainError):
+    def __init__(self, message: str) -> None:
+        super().__init__(ErrorCode.EXTERNAL, message)
+
+
+def need(row: Row, kind: type | tuple[type, ...], *path: str) -> Any:
+    """Read a required field of an official Agent01 event; a missing or mistyped field is an error."""
+    value: Any = row
+    for key in path:
+        if not isinstance(value, dict) or key not in value:
+            raise MalformedEvent(f"缺少字段 {'.'.join(path)}")
+        value = value[key]
+    if not isinstance(value, kind):
+        raise MalformedEvent(f"字段 {'.'.join(path)} 类型错误")
+    return value
 
 
 def ident(prefix: str) -> str:

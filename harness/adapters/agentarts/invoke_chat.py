@@ -1,7 +1,6 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any
 
 import httpx
 
@@ -12,22 +11,36 @@ from harness.settings import Settings
 from .vendor.apig_sdk import signer
 
 
-async def sse(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str, str]]:
-    event = "message"
+async def sse(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str | None, str]]:
+    """Split an SSE stream into (event name or None, data). Comment lines are ignored per the SSE spec."""
+    event: str | None = None
     data: list[str] = []
     async for line in lines:
         if not line:
-            if data or event != "message":
+            if data:
                 yield event, "\n".join(data)
-            event, data = "message", []
-        elif line.startswith(":"):
-            yield "chat.keepalive", "{}"
+            event, data = None, []
         elif line.startswith("event:"):
             event = line[6:].lstrip(" ")
         elif line.startswith("data:"):
             data.append(line[5:].removeprefix(" "))
     if data:
         yield event, "\n".join(data)
+
+
+async def frames(lines: AsyncIterator[str]) -> AsyncIterator[tuple[str, Row]]:
+    """Official InvokeChat events: the name is the `event:` line, else data.event_type; data is a JSON object."""
+    async for name, data in sse(lines):
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError as exc:
+            raise DomainError(ErrorCode.EXTERNAL, f"Agent01 SSE data 不是 JSON：{data[:200]}") from exc
+        if not isinstance(payload, dict):
+            raise DomainError(ErrorCode.EXTERNAL, f"Agent01 SSE data 不是 JSON 对象：{data[:200]}")
+        name = name or payload.get("event_type")
+        if not isinstance(name, str) or not name:
+            raise DomainError(ErrorCode.EXTERNAL, f"Agent01 SSE 帧没有事件名：{data[:200]}")
+        yield name, payload
 
 
 class V11Signer:
@@ -75,16 +88,7 @@ class InvokeChatClient:
                     )
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     raise DomainError(ErrorCode.EXTERNAL, "Agent01 未返回 SSE")
-                async for name, data in sse(response.aiter_lines()):
-                    if data == "[DONE]":
-                        break
-                    try:
-                        parsed: Any = json.loads(data) if data else {}
-                    except json.JSONDecodeError:
-                        parsed = data
-                    payload = parsed if isinstance(parsed, dict) else {"content": parsed}
-                    if name == "message":
-                        name = str(payload.get("type") or payload.get("event") or name)
+                async for name, payload in frames(response.aiter_lines()):
                     yield name, payload
 
 

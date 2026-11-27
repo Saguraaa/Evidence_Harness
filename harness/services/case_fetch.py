@@ -1,5 +1,4 @@
 import asyncio
-import json
 import re
 from time import monotonic
 
@@ -11,44 +10,23 @@ from .graph import build, merge, persist
 from .span_builder import case_spans
 
 CASE = re.compile(r"\bER-[0-9A-F]{10}\b")
-
-
-def payload(row: Row) -> Row:
-    value = row.get("data")
-    return {**row, **value} if isinstance(value, dict) else row
-
-
-def text(row: Row) -> str:
-    for key in ("content", "text", "delta", "answer", "message", "output"):
-        value = row.get(key)
-        if isinstance(value, str):
-            return value
-        if isinstance(value, dict) and (found := text(value)):
-            return found
-    return ""
+RESULT_CASE = re.compile(r'"case_id"\s*:\s*"(ER-[0-9A-F]{10})"')
 
 
 def detect_cases(packets: list[tuple[str, Row]]) -> dict[str, str]:
     found: dict[str, str] = {}
     deltas = ""
-    for kind, raw in packets:
-        row = payload(raw)
+    for kind, row in packets:
         if kind == EventType.TOOL_RESULT:
-            result = row.get("result", row.get("output", row))
-            try:
-                obj = json.loads(result) if isinstance(result, str) else result
-            except json.JSONDecodeError:
-                obj = None
-            if "run_eviroute_case" in str(row.get("tool_name", row.get("name", ""))) and isinstance(
-                obj, dict
-            ):
-                cid = obj.get("case_id")
-                if isinstance(cid, str) and CASE.fullmatch(cid):
-                    found[cid] = "tool_result"
-            for case in CASE.findall(json.dumps(result, ensure_ascii=False)):
+            result = row["result"]
+            # 官方 tool_result.result 最长 4096 字，案例报告必然被截断，所以按键名直接匹配，不解析整段 JSON。
+            if "run_eviroute_case" in row["tool_name"]:
+                for case in RESULT_CASE.findall(result):
+                    found[case] = "tool_result"
+            for case in CASE.findall(result):
                 found.setdefault(case, "text")
         elif kind in (EventType.DELTA, EventType.FINAL):
-            part = text(row)
+            part = row["content"]
             if kind == EventType.DELTA:
                 deltas += part
             for case in CASE.findall(part):

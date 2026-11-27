@@ -1145,7 +1145,7 @@
           "chat.ask_user_question",
           "chat.invocation_paused",
           "chat.interrupt_result",
-          "chat.keepalive",
+          "keepalive",
           "agent01.event",
           "session.rotated",
           "case.detected",
@@ -1321,6 +1321,34 @@
         ],
         "title": "PerfRow"
       },
+      "ResumeAnswer": {
+        "properties": {
+          "selected_options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selected Options"
+          },
+          "custom_input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Input"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "selected_options"
+        ],
+        "title": "ResumeAnswer"
+      },
       "ResumeRequest": {
         "properties": {
           "contract_version": {
@@ -1335,23 +1363,36 @@
           },
           "status": {
             "type": "string",
-            "title": "Status",
-            "default": "success"
+            "enum": [
+              "answered",
+              "skipped"
+            ],
+            "title": "Status"
           },
           "source": {
             "type": "string",
-            "title": "Source",
-            "default": "ask_user_question"
+            "enum": [
+              "permission_interrupt",
+              "confirm_interrupt",
+              "ask_user_interrupt"
+            ],
+            "title": "Source"
           },
           "answers": {
-            "additionalProperties": true,
-            "type": "object",
+            "items": {
+              "$ref": "#/components/schemas/ResumeAnswer"
+            },
+            "type": "array",
+            "maxItems": 4,
             "title": "Answers"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "request_id",
+          "status",
+          "source",
           "answers"
         ],
         "title": "ResumeRequest"

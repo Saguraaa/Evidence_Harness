@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from harness.services.case_fetch import CaseFetch
 from harness.services.common import event
 from harness.services.graph import merge, persist
 from harness.settings import Settings
+from harness.tests.fixtures import invoke_chat_official as official
 
 
 class CaseFake:
@@ -38,8 +40,10 @@ class CaseFake:
 
 
 class Hello:
-    async def stream(self, session: str, user: str, body: dict[str, Any]):
-        yield "chat.final", {"content": "hello", "request_id": "req-test"}
+    async def stream(
+        self, session: str, user: str, body: dict[str, Any]
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        yield "chat.final", official.final(session, "req-test", "hello", "append")
 
 
 def test_retry_and_replay(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$MasPath = 'E:\impfile\imp\ICT\EvidenceRoute-MAS\EvidenceRoute-MAS',
   [switch]$Seed,
   [switch]$Built
