@@ -1,5 +1,5 @@
 {
- "name":"evidence-harness-web","private":true,"type":"module","scripts":{"dev":"vite --host 127.0.0.1","build":"tsc --noEmit && vite build","test":"vitest run","types":"openapi-typescript ../contracts/openapi.json -o src/api/schema.ts"},
- "dependencies":{"@tanstack/react-query":"^5.66.0","cytoscape":"^3.31.0","echarts":"^5.6.0","react":"^18.3.1","react-dom":"^18.3.1","zustand":"^5.0.3"},
- "devDependencies":{"@types/react":"^18.3.18","@types/react-dom":"^18.3.5","@vitejs/plugin-react":"^4.3.4","openapi-typescript":"^7.6.1","typescript":"~5.7.3","vite":"^6.0.11","vitest":"^3.0.5"}
+ "name":"evidence-harness-web","private":true,"type":"module","scripts":{"dev":"vite --host 127.0.0.1","build":"tsc --noEmit && vite build","test":"vitest run","types":"openapi-typescript ../contracts/openapi.json -o src/api/schema.ts","format":"prettier --write src","format:check":"prettier --check src"},
+ "dependencies":{"@tanstack/react-query":"^5.66.0","cytoscape":"^3.31.0","cytoscape-dagre":"4.1.0","echarts":"^5.6.0","react":"^18.3.1","react-dom":"^18.3.1","zustand":"^5.0.3"},
+ "devDependencies":{"@types/react":"^18.3.18","@types/react-dom":"^18.3.5","@vitejs/plugin-react":"^4.3.4","openapi-typescript":"^7.6.1","prettier":"3.10.1","typescript":"~5.7.3","vite":"^6.0.11","vitest":"^3.0.5"}
 }

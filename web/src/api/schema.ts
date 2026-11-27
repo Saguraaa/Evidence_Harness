@@ -473,7 +473,7 @@ export interface components {
          * EventType
          * @enum {string}
          */
-        EventType: "chat.delta" | "chat.final" | "chat.error" | "chat.tool_call" | "chat.tool_update" | "chat.tool_result" | "chat.processing_status" | "chat.usage_metadata" | "chat.usage_summary" | "context.usage" | "chat.reasoning" | "chat.ask_user_question" | "chat.invocation_paused" | "chat.interrupt_result" | "chat.keepalive" | "agent01.event" | "session.rotated" | "case.detected" | "case.running" | "case.fetched" | "case.unreachable" | "run.started" | "run.finished" | "run.interrupted" | "run.answered" | "graph.equivalence";
+        EventType: "chat.delta" | "chat.final" | "chat.error" | "chat.tool_call" | "chat.tool_update" | "chat.tool_result" | "chat.processing_status" | "chat.usage_metadata" | "chat.usage_summary" | "context.usage" | "chat.reasoning" | "chat.ask_user_question" | "chat.invocation_paused" | "chat.interrupt_result" | "keepalive" | "agent01.event" | "session.rotated" | "case.detected" | "case.running" | "case.fetched" | "case.unreachable" | "run.started" | "run.finished" | "run.interrupted" | "run.answered" | "graph.equivalence";
         /** Graph */
         Graph: {
             /**
@@ -552,6 +552,13 @@ export interface components {
             /** Runs */
             runs: string[];
         };
+        /** ResumeAnswer */
+        ResumeAnswer: {
+            /** Selected Options */
+            selected_options: string[];
+            /** Custom Input */
+            custom_input?: string | null;
+        };
         /** ResumeRequest */
         ResumeRequest: {
             /**
@@ -564,18 +571,16 @@ export interface components {
             request_id: string;
             /**
              * Status
-             * @default success
+             * @enum {string}
              */
-            status: string;
+            status: "answered" | "skipped";
             /**
              * Source
-             * @default ask_user_question
+             * @enum {string}
              */
-            source: string;
+            source: "permission_interrupt" | "confirm_interrupt" | "ask_user_interrupt";
             /** Answers */
-            answers: {
-                [key: string]: unknown;
-            };
+            answers: components["schemas"]["ResumeAnswer"][];
         };
         /** Run */
         Run: {
