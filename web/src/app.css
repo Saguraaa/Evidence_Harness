@@ -267,11 +267,17 @@ small {
 }
 .side-link.workspace span,
 .conversation > span:first-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.side-link svg {
+  flex-shrink: 0;
+}
 .side-scroll {
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-color: #496272 transparent;
 }
 .conversations {
@@ -280,9 +286,13 @@ small {
   padding-left: 8px;
   border-left: 1px solid #3a5261;
 }
+.conversations > * {
+  min-width: 0;
+}
 .conversation,
 .new-chat {
   display: flex;
+  min-width: 0;
   gap: 7px;
   align-items: center;
   text-align: left;
@@ -303,6 +313,7 @@ small {
   flex-shrink: 0;
 }
 .conversation .status {
+  flex-shrink: 0;
   margin-left: auto;
   font-size: 9px;
   padding: 1px 4px;
