@@ -30,6 +30,8 @@ uv run pytest -q
 npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run build
 ```
 
+2026-11-27 基线实测：7 项全部通过。Ruff 格式（38 个文件）、Ruff lint、mypy（27 个源文件）、pytest（31 项）、前端格式、Vitest（72 项）和生产构建均通过；Vite 有非阻塞的包体积警告。未发送云端请求。
+
 ---
 
 ## 硬约束（全程有效）
@@ -48,19 +50,21 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 按顺序执行。每一小步都要满足「通过标准」才能进入下一步。不通过时，按「失败时」的说明处理；处理不了的，停下来告诉用户。
 
 ### 3.1 准备（用户操作，Codex 给出清单）
-- [ ] 用户把 `.env.example` 复制为 `.env`，并在本机填写：`HARNESS_MODE=live`、`RESEARCHER_ID`、`HUAWEICLOUD_SDK_AK/SK`、`AGENTARTS_REGION`、`AGENT01_CHAT_URL`（完整的 `.../runtimes/managed-er-orchestrator/invocations/v1/chat/completions`）。MCP 相关的字段等 3.3 完成后再填。
-- [ ] 联调使用**单独的数据目录**（例如把 `HARNESS_DATA_DIR` 指向 `.local/live/`），不要和演示数据混在一起。
-- [ ] 执行 `scripts/mas_manifest.py`，生成联调前的 MAS 哈希快照，保存在 `.local/` 下。
+- [x] 用户把 `.env.example` 复制为 `.env`，并在本机填写：`HARNESS_MODE=live`、`RESEARCHER_ID`、`HUAWEICLOUD_SDK_AK/SK`、`AGENTARTS_REGION`、`AGENT01_CHAT_URL`（完整的 `.../runtimes/managed-er-orchestrator/invocations/v1/chat/completions`）。MCP 相关的字段等 3.3 完成后再填。
+- [x] 联调使用**单独的数据目录**（例如把 `HARNESS_DATA_DIR` 指向 `.local/live/`），不要和演示数据混在一起。
+- [x] 已执行 `scripts/mas_manifest.py`，联调前的 MAS 哈希快照保存在 `.local/mas-live-before.json`（3,398 个文件，供 3.6 比对；未改动 MAS）。
+
+2026-11-27：已离线核对 live 配置、必填字段、独立数据目录 `.local/live/` 和 MAS 基线快照；MCP 配置留待 3.3。尚未验证 IAM 权限或端点连通性，未发真实请求。
 
 ### 3.2 验收第 1 条：普通多轮对话（第一次发真实请求，执行前必须得到用户同意）
 - 运行 `uv run python -m scripts.smoke_agent01 --live`。脚本会在同一个会话里连续问两句。
 - **通过标准**：两轮都收到 `chat.final`，并且两轮使用同一个 session。
 - **必须核对的接口实测项**（逐项写进「联调记录」）：
-  - [ ] SSE 的帧结构：是否有 `id:` 和 `event:` 行，`data` 里是否带 `event_type`，`data` 是否被外层再包一层。
-  - [ ] `chat.delta`、`chat.final` 的字段，`final_mode` 的实际取值，以及 final.content 是否为空或被截断。
-  - [ ] `chat.usage_metadata` 是否按 `metadata.usage_metadata.model_name` 和 `metadata.total_latency_ms` 嵌套。
+  - [x] SSE 的帧结构：是否有 `id:` 和 `event:` 行，`data` 里是否带 `event_type`，`data` 是否被外层再包一层。
+  - [x] `chat.delta`、`chat.final` 的字段，`final_mode` 的实际取值，以及 final.content 是否为空或被截断。
+  - [x] `chat.usage_metadata` 是否按 `metadata.usage_metadata.model_name` 和 `metadata.total_latency_ms` 嵌套。
   - [ ] `chat.processing_status`、`chat.usage_summary`、`keepalive` 是否出现，字段是否和文档一致。
-  - [ ] 出错时 `chat.error` 的字段名是否为 `error`。
+  - [x] 出错时 `chat.error` 的字段名是否为 `error`。
 - 接着用 Harness 页面跑一次普通对话：启动 live 模式的 harness（runbook 里有命令，前端用构建版），确认页面上能看到回答、调用轨迹里能看到模型调用的耗时和模型名。
 - **失败时**：
   - HTTP 401/403：多半是签名、地区或 AK/SK 有问题。先核对 `AGENTARTS_REGION`，以及签名时是否带了 `X-Sdk-Content-Sha256: UNSIGNED-PAYLOAD`。
@@ -68,6 +72,9 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
   - 帧解析报「没有事件名」或「不是 JSON」：把原始帧经过脱敏后的样例记下来，按实测结构修改解析逻辑。
 
 ### 3.3 部署原仓库 MCP（每个对云端的动作，执行前都必须得到用户同意）
+
+> **2026-11-29 更新：本节已被 `docs/skill_integration_guide.md` 取代。** Managed Agents 没有挂载 MCP 的入口，现在改为通过 Skill `evidenceroute` 调用 MCP；MCP 运行时用 API Key 认证，Harness 统一使用 `Authorization: Bearer`。请按那份指引的阶段 A～F 执行。下面原来的内容仅作参考，其中「挂载到 Agent01」「`MAS_MCP_GATEWAY_AUTH`」「`X-API-Key`」三处已经作废。3.4 里的「`run_eviroute_case` 工具节点」，相应改成「科研案例（bash）工具节点」。
+
 - 严格按 `docs/cloud_runbook.md`「部署原 MCP」一节执行：在 `.local/mas-build` 里准备构建上下文，只复制 MAS 的代码，然后构建 ARM64 镜像、推送、创建托管 MCP，最后挂载到 Agent01。
 - 请用户把 `docs/agent01_prompt_addendum.md` 的内容粘贴到 Agent01 的系统提示词里。Agent02～07 一律不改。
 - 请用户在控制台把 Agent01 的会话空闲超时调到 60 分钟以上，然后把 `.env` 里的 `AGENT01_IDLE_TIMEOUT_S` 改成相同的值。
@@ -128,10 +135,24 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 
 | 项目 | 实测结果 | 与文档是否一致 | 处理 |
 |---|---|---|---|
-| SSE 帧结构 | | | |
-| delta / final 字段与 final_mode | | | |
-| usage_metadata 嵌套 | | | |
-| chat.error 字段 | | | |
+| 3.2 辅助排障：11/28 Playground（不是 Harness 两轮验收） | 已切换 DeepSeek；用户确认两处出网配置均为公网。同一会话 13:59:35 首次报错、13:59:43 再次报错、13:59:52 第二次重试后失败 `[181001]`。最终异常链为 HTTP/1.1 读取响应头时 `httpcore.ReadError` → `httpx.ReadError` → `APIConnectionError`，无可据以判定原因的上游 HTTP 状态。 | 不适用 | 未验证密钥或断连方；保留现配置，待运行环境侧排查。 |
+| 3.2 新环境 Playground | 11/28 用户确认切换新环境后 Agent01 能在 Playground 正常回答。 | 控制台单轮结果，不代表 Harness 两轮通过 | 旧环境读取响应头失败的根因未定；保持新环境配置，待确认后执行两轮 smoke。 |
+| 3.2 新环境两轮 smoke | 同一 session，两轮各 9 帧，均有 id/event/data；event_type 均在顶层且一致。每轮均观察到 usage_summary；未观察到 processing_status 或 keepalive，另有一帧名称未单列。 | 两轮 smoke 通过 | 仅发两次；用户已在 Harness 页面确认最终正文、deepseek-flash 节点和耗时；截图根运行 5.91 s（不是模型耗时）。3.2 普通对话通过。 |
+| 3.3 本地构建准备 | 已在独立目录准备 Dockerfile 及 17 个 MAS 运行文件；逐文件哈希与源文件相同，未复制凭据或运行数据。 | 按 Runbook | 2026-11-29：Docker Desktop 已本地构建 `evidenceroute-mas:arm64-local`，确认镜像为 `linux/arm64`；隔离容器内 `/mcp` 初始化、列出 5 个工具及不存在的案例返回 `found:false` 均通过。用户在本机已将镜像推送至西南-贵阳一 SWR 的 `llz-evidence/evidenceroute-mas:20261129-arm64`；推送返回的摘要 `sha256:3cedf450f7b1c4b089587ab6806181838d29429296fda88bdfeeed490ebb4d78` 与已验证的本地镜像一致。尚未部署或验证托管端点。 |
+| Skill 前置条件（11/29） | 已核对既有两轮 smoke 和 SWR 摘要；本轮 7 项基线均通过（pytest 32、Vitest 72）；原 MAS 快照文件摘要与创建时一致，沿用供收尾比对。 | 一致 | 保留现有双 final 修复，按独立主题处理，不混入阶段 B；阶段 A 尚未创建运行时。 |
+| er_mcp 批次 1：共享 AgentArts 客户端（11/29） | Ruff 格式与 lint、mypy（31 个源文件）、pytest（32 项）、离线 Fake E2E、前端格式检查、Vitest（72 项）及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 符合设计 §4、§5 的 Harness 回归要求 | 仅本机 mock；未发真实请求。批次 1 待确认提交；此项不代表 §6.0 全部通过。 |
+| MCP 运行时 API Key 认证的请求头 | | | |
+| Authorization 是否透传到容器 / 是否返回 Mcp-Session-Id | | | |
+| Skill 导入结果 / 校验报错 | | | |
+| 沙箱 python3 版本、Skill 脚本路径 | | | |
+| bash 工具调用的 tool_call / tool_result 形状 | | | |
+| 沙箱到 MCP 的连通性（found:false） | | | |
+| 真实案例总耗时、bash 是否超时、输出是否截断 | | | |
+| Harness 能否拉到 Skill 创建的案例（多实例） | | | |
+| SSE 帧结构 | 3.2 第 1 轮：HTTP 200，`text/event-stream`；2 帧均有 `id:`、`event:` 和 `data:`，JSON 顶层有 `event_type`，未观察到外层 `data` 对象。 | 已观察到的帧一致 | 第 1 轮业务错误后停止；摘要见 `.local/live/smoke-agent01-shapes.json`。 |
+| delta / final 字段与 final_mode | 11/28 新环境两轮均各有两个 delta（累计 115、119 字），各有两个 final：先是空正文的 `patch_segment`，再是无 content/final_mode 的结束帧。 | 存在额外结束帧 | 生产、fixture、Fake 同步校正；不使用字段回退。 |
+| usage_metadata 嵌套 | 两轮各 1 次，`metadata.usage_metadata.model_name=deepseek-flash`，`metadata.total_latency_ms` 分别为 1256.88、889.63。 | 一致 | 模型名和耗时已实测。 |
+| chat.error 字段 | `chat.error` 的 JSON 顶层为 `error`（字符串）、`event_type`、`request_id`、`session_id`；会话标识匹配发出请求。 | 一致 | 经批准单次重发（2026-11-27 21:31，北京时间）仍收到 `chat.error`，无 `chat.final`；错误正文含模型相关字样和 `401`，这是错误正文里的状态，非已验证的网关 HTTP 状态。已用 LTS 导出按同一会话和 request_id 核对：Agent01 上游模型的 OpenAI 兼容流式调用失败，框架错误 `[181001]`，上游返回 `401 Invalid authorization header`。入口 IAM 与上游模型认证是两段；日志未确定是密钥、格式还是配置映射问题。3.2 未通过，等用户先只读核对模型配置。 |
 | tool_call / tool_result 是否覆盖 MCP，工具名格式 | | | |
 | tool_result 截断与 case_id 位置 | | | |
 | ask_user_question / resume 结构 | | | |

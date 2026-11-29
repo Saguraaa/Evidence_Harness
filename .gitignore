@@ -44,3 +44,6 @@ web/coverage/
 
 # 工作区标记目录（测试时如果在本仓库内生成）
 .evidence-harness/
+
+*.pdf
+/docs/AgentArtDocs/
