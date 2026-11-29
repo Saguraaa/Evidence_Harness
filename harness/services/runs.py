@@ -346,11 +346,17 @@ class Runs:
             if kind == EventType.DELTA:
                 turn.deltas += need(row, str, "content")
             elif kind == EventType.FINAL:
-                content = need(row, str, "content")
-                mode = need(row, str, "final_mode")
-                if mode not in FINAL_MODES:
-                    raise MalformedEvent(f"final_mode 不是官方取值：{mode}")
-                turn.final = {"content": content, "final_mode": mode}
+                if "content" not in row and "final_mode" not in row:
+                    # The trailing completion frame is recorded, but carries no answer update.
+                    need(row, bool, "is_complete")
+                    if turn.final is None:
+                        raise MalformedEvent("结束标记之前未收到正文 final")
+                else:
+                    content = need(row, str, "content")
+                    mode = need(row, str, "final_mode")
+                    if mode not in FINAL_MODES:
+                        raise MalformedEvent(f"final_mode 不是官方取值：{mode}")
+                    turn.final = {"content": content, "final_mode": mode}
             elif kind == EventType.ERROR:
                 turn.error, turn.agent_error = need(row, str, "error"), True
             elif kind == EventType.TOOL_CALL:

@@ -25,7 +25,7 @@ def detect_cases(packets: list[tuple[str, Row]]) -> dict[str, str]:
                     found[case] = "tool_result"
             for case in CASE.findall(result):
                 found.setdefault(case, "text")
-        elif kind in (EventType.DELTA, EventType.FINAL):
+        elif kind == EventType.DELTA or (kind == EventType.FINAL and "content" in row):
             part = row["content"]
             if kind == EventType.DELTA:
                 deltas += part

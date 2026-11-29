@@ -179,7 +179,8 @@ def create_app(settings: Settings) -> FastAPI:
             if query.strip().lower() in {"你好", "hello", "hi"}:
                 answer = "你好，我可以帮你评估论文适用性、复现优先级、技术论断和论文冲突。"
                 yield emit(official.delta(session, request_id, answer))
-                yield emit(official.final(session, request_id, answer))
+                yield emit(official.final(session, request_id))
+                yield emit(official.final_marker(session, request_id))
                 yield emit(official.processing_status(session, request_id, False, True))
                 return
             scenario_match = re.search(r"#?scenario=(\w+)", query)
@@ -239,10 +240,11 @@ def create_app(settings: Settings) -> FastAPI:
                 or "- 暂无额外待核查项。"
             )
             answer = f"### 研究判断\n{case_result.get('summary') or case_result['decision']}\n\n**判定：** {case_result['decision']}\n\n### 主要论断\n{claims}\n\n### 待核查问题\n{questions}\n\n案例编号：{cid} · 证据：{', '.join(case_result.get('evidence_ids_used', [])) or '无'}"
-            # The full text goes out in deltas; chat.final carries at most 2048 characters of it.
+            # As in live streams, deltas carry the text before the two closing frames.
             for at in range(0, len(answer), official.DELTA_MAX):
                 yield emit(official.delta(session, request_id, answer[at : at + official.DELTA_MAX]))
-            yield emit(official.final(session, request_id, answer))
+            yield emit(official.final(session, request_id))
+            yield emit(official.final_marker(session, request_id))
             yield emit(official.usage_summary(session, request_id, MODEL, 420, 260))
             yield emit(official.context_usage(session, request_id, 680))
             yield emit(official.processing_status(session, request_id, False, True))

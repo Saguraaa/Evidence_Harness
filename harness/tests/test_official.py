@@ -479,3 +479,17 @@ def test_fake_agent_validates_selected_options_against_the_question() -> None:
 def test_delta_builder_never_exceeds_the_documented_limit() -> None:
     assert len(official.delta(S, R, "x" * 5000)["content"]) == official.DELTA_MAX
     assert len(official.tool_result(S, R, "t", "i", "x" * 9000)["result"]) == official.RESULT_MAX
+
+
+def test_live_final_marker_preserves_answer(tmp_path: Path) -> None:
+    async def test() -> None:
+        marker = official.final_marker(S, R)
+        agent = Script([official.delta(S, R, "hello"), official.final(S, R), marker])
+        c, _, run_id = await play(agent, tmp_path)
+        assert (await c.runs.row(run_id))["status"] == "completed"
+        (row,) = await c.repo.query(
+            "SELECT content FROM messages WHERE run_id=? AND role='assistant'", (run_id,)
+        )
+        assert row["content"] == "hello"
+
+    asyncio.run(test())

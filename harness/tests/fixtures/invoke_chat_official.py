@@ -53,6 +53,15 @@ def final(
     }
 
 
+def final_marker(session_id: str, request_id: str) -> Event:
+    return {
+        "event_type": "chat.final",
+        "session_id": session_id,
+        "request_id": request_id,
+        "is_complete": True,
+    }
+
+
 def error(session_id: str, request_id: str, message: str) -> Event:
     return {
         "event_type": "chat.error",
