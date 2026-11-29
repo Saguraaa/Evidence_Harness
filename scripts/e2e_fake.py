@@ -86,6 +86,9 @@ async def main(mcp: str, agent: str) -> None:
                 else:
                     # 截断到 4096 字的 tool_result 仍应按键名识别为观测到的关联。
                     assert fetched["span"]["relation"] == "observed"
+                    anchor = next(s for s in tool_spans(view["events"]) if s["data"].get("case_tool"))
+                    assert anchor["label"] == "bash"
+                    assert fetched["span"]["parent_span_id"] == anchor["id"]
                 graph = (await http.get(f"/api/runs/{run}/graph")).raise_for_status().json()
                 assert len([n for n in graph["nodes"] if n["kind"] == "Excerpt"]) == len(
                     fetched["snapshot"]["evidence"]
@@ -140,8 +143,7 @@ async def main(mcp: str, agent: str) -> None:
             spans = tool_spans(dumped)
             assert len(spans) == 3 and len({s["id"] for s in spans}) == 3
             assert {s["label"] for s in spans} == {
-                "run_eviroute_case",
-                "get_evidence_detail",
+                "bash",
                 "read_file",
             }
             assert all(s["status"] == "ok" and s["ended_at"] is not None for s in spans)
@@ -201,7 +203,10 @@ async def main(mcp: str, agent: str) -> None:
             row = await c.runs.row(recovery)
             await c.repo.emit(
                 event(row, EventType.DETECTED, {"case_id": case1}),
-                ("INSERT INTO run_cases VALUES (?,?,'text','running',NULL)", (recovery, case1)),
+                (
+                    "INSERT INTO run_cases(run_id,case_id,detected_by,fetch_status,fetched_at) VALUES (?,?,'text','running',NULL)",
+                    (recovery, case1),
+                ),
             )
             await c.repo.write(
                 ("UPDATE runs SET status='running',ended_at=NULL WHERE run_id=?", (recovery,))
@@ -230,7 +235,9 @@ def local(value: str) -> str:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run offline Fake E2E against local MAS/Fake servers")
+    parser = argparse.ArgumentParser(
+        description="Run offline Fake E2E against local er_mcp/Fake servers"
+    )
     parser.add_argument("--mcp", default="http://127.0.0.1:8765/mcp", type=local)
     parser.add_argument("--agent", default="http://127.0.0.1:8767/v1/chat/completions", type=local)
     args = parser.parse_args()

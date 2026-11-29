@@ -73,7 +73,7 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 
 ### 3.3 托管新版 er_mcp 并通过 Skill 接入（云端动作逐项先获批准）
 
-> **2026-11-29 更新：本节由 [新版 MCP 设计](er_mcp_design.md) §6 和 [Skill 接入指引](skill_integration_guide.md) 阶段 A～F 取代。** Managed Agents 不直接挂载 MCP。完成 §6.0～6.3 后才按阶段 A 托管新版 er_mcp 镜像；旧版 MAS 镜像不再用于部署。Agent01 通过 Skill 的 `bash` 调用 er_mcp。阶段 B 将 Harness 认证切换为 `Authorization: Bearer`；切换前用临时探针验收，不走旧 Harness 认证路径。3.4 的「`run_eviroute_case` 工具节点」相应以「科研案例（bash）工具节点」验收。
+> **2026-11-29 更新：本节由 [新版 MCP 设计](er_mcp_design.md) §6 和 [Skill 接入指引](skill_integration_guide.md) 阶段 A～F 取代。** Managed Agents 不直接挂载 MCP。完成 §6.0～6.3 后才按阶段 A 托管新版 er_mcp 镜像；旧版 MAS 镜像不再用于部署。Agent01 通过 Skill 的 `bash` 调用 er_mcp。阶段 B 的本地 Harness 认证和 bash 案例识别、阶段 C 的无凭据 Skill 源码提前到 §6.3 前完成；云端部署、打包上传和发布顺序不变。3.4 的「`run_eviroute_case` 工具节点」相应以「科研案例（bash）工具节点」验收。
 
 ### 3.4 验收第 2 条：真实科研案例
 - 在 Harness 页面发一个真实的科研问题，例如论文适用性场景，最好附上论文标题和任务条件。
@@ -222,3 +222,40 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | 5 | 16.108 秒 | 10 | 是 | 否 | 无 |
 
 原始偶发失败根因仍未确定。未修改云端 Agent 配置，未放宽 `EXPECTED_FIELDS`；尚未重新从 Agent02 跑 §6.1，也未进入 §6.2。
+
+### §6.1 提交 d894f6f 后复验
+
+经批准依次验证 Agent02～07。六个动作均通过生产解析，最终响应均为 HTTP 200、`patch_segment`；共发出七条请求。脱敏记录保存在 `.local/live/er-mcp-6-1-d894f6f-20261129.jsonl`。
+
+| Agent / 动作 | 总耗时 | 调用次数 | 结果 |
+|---|---:|---:|---|
+| 02 / `SEARCH_SUPPORT` | 41.016 秒 | 1 | 首次通过；`evidence` 是空数组。未关联知识库，无原文可核验，知识库来源未验证。 |
+| 03 / `RUN_METHOD_AUDIT` | 41.375 秒 | 1 | 首次通过；`findings` 为数组，`overall_risk` 为字符串。 |
+| 04 / `DECOMPOSE_CLAIMS` | 47.967 秒 | 1 | 首次通过；`claims` 为数组。 |
+| 05 / `AUDIT_DATASET` | 42.547 秒 | 1 | 首次通过；7 项 `findings` 和 22 项 `condition_gaps` 的结构均符合要求。 |
+| 06 / `RESOLVE_CONFLICT` | 39.265 秒 | 1 | 首次通过；`conflicts` 为数组。 |
+| 07 / `FINAL_SYNTHESIS` | 49.125 秒 | 2 | 首次无法解析出 JSON 对象；生产适配器同会话补发一次，补发后六个必需字段齐全且类型正确。共观察到 1 次工具调用及其结果。 |
+
+§6.1 调用链路复验通过，线上格式重试实际触发并成功一次。未进入 §6.2；未改生产代码或云端配置。
+
+### §6.2 本机完整案例
+
+经批准在 `managed_iam` 模式下运行一个 `paper_applicability` 案例 `ER-2677989F85`，用 `.local/live/er-mcp-6-2-d894f6f.sqlite` 隔离数据；脱敏摘要见 `.local/live/er-mcp-6-2-d894f6f-summary.json`。
+
+| 步骤 | 动作 | 实际调用 | 耗时 |
+|---:|---|---|---:|
+| 1 | `DECOMPOSE_CLAIMS` | Agent04 | 12.186 秒 |
+| 2 | `SEARCH_SUPPORT` | Agent02 | 57.703 秒 |
+| 3 | `VERIFY_EVIDENCE` | Agent04 | 35.984 秒 |
+| 4 | `SEARCH_COUNTER` | Agent02 | 45.827 秒 |
+| 5 | `RESOLVE_CONFLICT` | Agent06 | 33.530 秒 |
+| 6 | `RUN_METHOD_AUDIT` | Agent03 | 26.453 秒 |
+| 7 | `FINAL_SYNTHESIS` | Agent07 | 26.000 秒 |
+
+§6.2 通过：238.234 秒后达到 `completed`，停止原因为 `STOP_WITH_HUMAN_REVIEW`，不是预算耗尽或超时；报告结论为 `CONDITIONALLY_APPLICABLE`。七个步骤均真实调用预期 Agent、HTTP 200 且首次通过，调用预算为 7/10，无格式补发。24 条事件序号连续，开始、结束及状态快照均与执行轨迹一致。Agent05 未被该案例调度，已在 §6.1 单独验证。账本有 28 条证据记录，不代表已核验知识库原文来源。未启动 §6.3，未修改生产代码或云端配置。
+
+### §6.3 前置：本地 Skill 和 Harness 接入（2026-11-30）
+
+本地改造按批准提前，未部署、未打包上传、未发布。无凭据 Skill CLI、Bearer 与 `Mcp-Session-Id` 转发、配对 bash 结果首行识别、排队超时，以及模拟 Agent01 执行真实 Skill 子进程的链路已完成。
+
+§6.0 离线复验通过：Python 78 项（含 MAS 一致性、Skill CLI JSON/SSE、会话复用和无凭据错误、Bearer、排队超时），Ruff、mypy、模拟端到端测试（新版 er_mcp + mock 子 Agent）、Prettier、前端 73 项及生产构建通过。原 MAS 哈希与联调前一致。真实 §6.3 尚未启动；待本地提交说明确认后，由用户在自己的终端运行服务。真实 Agent01 Skill 仍在 §6.5 验证。

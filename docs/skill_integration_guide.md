@@ -71,10 +71,12 @@ Agent01 勾选一个自建 Skill `evidenceroute`，并开启内置工具 `bash`�
 
 ## 3. 阶段 B：Harness 端改动（本地完成，Codex 直接做）
 
+> 顺序调整（2026-11-30）：先做本节的本地改造及阶段 C 的 4.2、4.3（仅无凭据的源码），用新版 er_mcp 的 mock 子 Agent 跑 §6.0，再跑 §6.3。§6.3 通过后才推进阶段 A 的云端部署；带凭据的打包、上传和发布仍按原顺序，须另行批准。
+
 1. **MCP 调用认证统一**
    - 改动范围：`harness/adapters/mas_mcp/mas_mcp_case_source.py`、`harness/settings.py`、`harness/container.py`、`.env.example`，以及 `scripts/e2e_fake.py`、`scripts/dev.ps1` 里对 mock MCP 的调用。
    - 统一只发 `Authorization: Bearer <MAS_MCP_API_KEY>`，删掉 `MAS_MCP_GATEWAY_AUTH`、IAM 签名分支和 `X-API-Key`。
-   - 本地 mock 照旧用 `MCP_API_KEY=dev-key`。
+   - 本地 mock 使用新版 `er_mcp`、`ER_AGENT_MODE=mock`、`ER_MCP_API_KEY=dev-key`；原 MAS 仅供一致性测试。
 2. **识别 case_id 改为 bash + er_case.py**（`harness/services/case_fetch.py`、`harness/services/runs.py`）：
    - 案例执行中占位：`chat.tool_call` 的 `tool_call.name == "bash"`，并且 `tool_call.arguments.command` 里包含 `er_case.py run` 时，创建「案例执行中」占位 span，挂在这个 bash 工具 span 下面。
    - 识别：上面这种 bash 调用对应的 `chat.tool_result`，在 `result` 里按 `"case_id"\s*:\s*"(ER-[0-9A-F]{10})"` 匹配，记为 `tool_result`。
@@ -225,10 +227,10 @@ skills/evidenceroute/
 
 ---
 
-## Skill 包实现待办（§6.1 前不实现）
+## MCP 会话与排队超时
 
-- [ ] `er_case.py` 首行输出 `case_id` 与 `mcp_session_id`；`wait/status/result --mcp-session` 复用该 ID。Harness 从 bash 结果首行读取该值，拉案例时发送 `Mcp-Session-Id`。目标是复用平台微虚拟机；实际行为待验证。
-- [ ] MCP 将超过 60 秒未被认领的 `queued` 案例标为 `interrupted`。
+- [x] `er_case.py` 首行输出 `case_id` 与 `mcp_session_id`（服务未返回时为 `null`）；`wait/status/result/evidence/trace --mcp-session` 复用该 ID。Harness 从 bash 结果首行读取该值，拉案例时发送 `Mcp-Session-Id`。目标是复用平台微虚拟机；实际行为待验证。
+- [x] MCP 将超过 60 秒未被认领的 `queued` 案例标为 `interrupted`。
 - [ ] §6.4 实测平台是否接受客户端指定的 `Mcp-Session-Id`，以及 `start_case` 后不轮询 5 分钟时后台是否继续执行。实测结果分别入联调记录。
 
 ## 8. 必须停下来问用户的情况

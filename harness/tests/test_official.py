@@ -343,7 +343,7 @@ def anchor(length: int = 1000) -> Span:
     return Span(
         id="sp_a",
         kind="tool",
-        label="run_eviroute_case",
+        label="bash",
         started_at=T0,
         ended_at=T0 + length,
         status="ok",

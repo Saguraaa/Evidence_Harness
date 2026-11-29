@@ -6,6 +6,7 @@ import {
   groupRanges,
   model,
   parallelGroups,
+  spanName,
   type Event,
   type Span,
 } from '../model';
@@ -256,4 +257,9 @@ describe('collapsed state', () => {
     expect(useUI.getState().collapsed.run_1).toEqual(['sp_b']);
     vi.unstubAllGlobals();
   });
+});
+
+it('labels only a marked bash span as a research case', () => {
+  expect(spanName('bash', true)).toBe('科研案例（bash）');
+  expect(spanName('bash')).toBe('bash');
 });

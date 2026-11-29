@@ -36,3 +36,5 @@
 2026-11-29：七个 Agent 实测一致：正文 `patch_segment` final 不带 `is_complete`，随后 `chat.usage_summary`，最后是独立 `is_complete:true`。两条调用链共享 TurnAssembler，拒绝混合完成帧及缺失结束标记；fixture、Fake 和七份脱敏帧序列回归同步。空 patch 保留 delta；`append` 追加、`replace_turn` 替换整轮，按《AgentArts API参考》InvokeChat 的 final_mode 定义实现，两种模式未实测。本条替代 11-26 的旧长度启发规则。
 2026-11-29：按原 MAS `docs/agent_prompts.md` 和领域实际读法复核八项子 Agent 动作指令。Agent05 实测 `findings` 返回对象，明确改为对象数组，写明 `dimension/status/severity/finding`、`condition_gaps` 和 `unknown`；保留 `EXPECTED_FIELDS` 不变，不改云端 Agent 配置。
 2026-11-29：子 Agent 格式重试是「不自动重试」的唯一例外。分析步骤无业务写入副作用，尤其第一步论断拆解的偶发格式失败会让完整案例失去有效基础。同一步、同一会话最多补发一次，计入 ER_MAX_AGENT_CALLS，不延长步骤时限；网络异常、超时、chat.error 不补发。格式失败的回答仅保存到步骤诊断，经脱敏后单条最多 20 KiB，保留错误位置和附近约 80 字，不放宽 EXPECTED_FIELDS、不修改云端 Agent 配置。
+
+2026-11-30：为消除 §6.3 与 Skill 指引的顺序冲突，先实现本地 Skill 无凭据源码、Harness Bearer 和 bash 案例识别及 MCP 会话传递；本地模拟链路切换到新版 er_mcp 的 mock 子 Agent。超过 60 秒未认领的 queued 案例由租约清理标记为 interrupted，原子条件阻止超时认领。云端部署、带凭据打包上传和发布仍按原顺序审批执行；平台会话亲和性留到 §6.4 验证。

@@ -18,7 +18,6 @@ class Settings(BaseSettings):
     agent01_chat_url: str = ""
     mas_mcp_url: str = ""
     mas_mcp_api_key: str = ""
-    mas_mcp_gateway_auth: Literal["none", "iam"] = "none"
     agent01_idle_timeout_s: int = 900
     agent01_max_lifetime_s: int = 86400
     history_turns: int = 6

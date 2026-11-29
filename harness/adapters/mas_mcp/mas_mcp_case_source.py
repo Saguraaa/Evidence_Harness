@@ -3,24 +3,25 @@ from uuid import uuid4
 
 import httpx
 
-from agentarts_client.signing import V11Signer
 from agentarts_client.sse import sse
 from contracts import CaseSnapshot, ErrorCode, Step
 from harness.ports import DomainError, Row
 
 
 class MasMcpCaseSource:
-    def __init__(self, url: str, key: str, auth: V11Signer | None = None) -> None:
-        self.url, self.key, self.auth = url, key, auth
+    def __init__(self, url: str, key: str) -> None:
+        self.url, self.key = url, key
 
-    async def call(self, name: str, arguments: Row) -> Row:
+    async def call(self, name: str, arguments: Row, mcp_session_id: str | None = None) -> Row:
         if not self.url:
             raise DomainError(ErrorCode.CONFIG, "缺少 MAS_MCP_URL")
         headers = {
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
-            "X-API-Key": self.key,
+            "Authorization": f"Bearer {self.key}",
         }
+        if mcp_session_id:
+            headers["Mcp-Session-Id"] = mcp_session_id
         async with httpx.AsyncClient(timeout=httpx.Timeout(1800, connect=15), trust_env=False) as client:
 
             async def rpc(method: str, params: Row, notify: bool = False) -> Row:
@@ -29,9 +30,8 @@ class MasMcpCaseSource:
                 if not notify:
                     envelope["id"] = ident
                 body = json.dumps(envelope, ensure_ascii=False)
-                signed = await self.auth.sign(self.url, headers, body) if self.auth else headers
                 async with client.stream(
-                    "POST", self.url, headers=signed, content=body.encode()
+                    "POST", self.url, headers=headers, content=body.encode()
                 ) as response:
                     response.raise_for_status()
                     if session := response.headers.get("Mcp-Session-Id"):
@@ -57,21 +57,21 @@ class MasMcpCaseSource:
             await rpc("notifications/initialized", {}, True)
             result = await rpc("tools/call", {"name": name, "arguments": arguments})
             if result.get("isError"):
-                raise DomainError(ErrorCode.EXTERNAL, str(result.get("content")))
+                raise DomainError(ErrorCode.EXTERNAL, "MCP 工具调用失败")
             return result.get("structuredContent") or json.loads(result["content"][0]["text"])
 
     @staticmethod
     def unwrap(message: Row) -> Row:
         if "error" in message:
-            raise DomainError(ErrorCode.EXTERNAL, str(message["error"]))
+            raise DomainError(ErrorCode.EXTERNAL, "MCP JSON-RPC 调用失败")
         return message["result"]
 
-    async def status(self, case_id: str) -> str | None:
-        record = await self.call("get_case_status", {"case_id": case_id})
+    async def status(self, case_id: str, mcp_session_id: str | None = None) -> str | None:
+        record = await self.call("get_case_status", {"case_id": case_id}, mcp_session_id)
         return record["status"] if record["found"] else None
 
-    async def result(self, case_id: str) -> CaseSnapshot:
-        record = await self.call("get_case_result", {"case_id": case_id})
+    async def result(self, case_id: str, mcp_session_id: str | None = None) -> CaseSnapshot:
+        record = await self.call("get_case_result", {"case_id": case_id}, mcp_session_id)
         return normalize(case_id, record["result"])
 
 

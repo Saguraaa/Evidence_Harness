@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from time import monotonic
 
@@ -10,19 +11,50 @@ from .graph import build, merge, persist
 from .span_builder import case_spans
 
 CASE = re.compile(r"\bER-[0-9A-F]{10}\b")
-RESULT_CASE = re.compile(r'"case_id"\s*:\s*"(ER-[0-9A-F]{10})"')
+CASE_COMMAND = re.compile(r"(?:^|[\s/])er_case\.py['\"]?\s+run(?:\s|$)")
+SESSION = re.compile(r"[!-~]{1,256}")
+
+
+def is_case_tool(name: str, arguments: Row) -> bool:
+    command = arguments.get("command")
+    return name == "bash" and isinstance(command, str) and CASE_COMMAND.search(command) is not None
+
+
+def case_header(result: str) -> tuple[str, str | None] | None:
+    # The rest of bash stdout can be truncated; only its compact first line is authoritative.
+    try:
+        row = json.loads(result.partition("\n")[0])
+    except ValueError:
+        return None
+    if not isinstance(row, dict):
+        return None
+    case, session = row.get("case_id"), row.get("mcp_session_id")
+    if not isinstance(case, str) or not CASE.fullmatch(case):
+        return None
+    return case, session if isinstance(session, str) and SESSION.fullmatch(session) else None
 
 
 def detect_cases(packets: list[tuple[str, Row]]) -> dict[str, str]:
+    tools: dict[str, bool] = {}
     found: dict[str, str] = {}
     deltas = ""
     for kind, row in packets:
-        if kind == EventType.TOOL_RESULT:
+        if kind == EventType.TOOL_CALL:
+            call = row.get("tool_call")
+            if isinstance(call, dict):
+                ident, args = call.get("tool_call_id"), call.get("arguments")
+                if isinstance(ident, str) and isinstance(args, dict):
+                    tools.setdefault(ident, is_case_tool(call.get("name", ""), args))
+        elif kind == EventType.TOOL_RESULT:
             result = row["result"]
-            # 官方 tool_result.result 最长 4096 字，案例报告必然被截断，所以按键名直接匹配，不解析整段 JSON。
-            if "run_eviroute_case" in row["tool_name"]:
-                for case in RESULT_CASE.findall(result):
-                    found[case] = "tool_result"
+            ident = row.get("tool_call_id")
+            if (
+                isinstance(ident, str)
+                and tools.get(ident)
+                and row.get("tool_name") == "bash"
+                and (header := case_header(result))
+            ):
+                found[header[0]] = "tool_result"
             for case in CASE.findall(result):
                 found.setdefault(case, "text")
         elif kind == EventType.DELTA or (kind == EventType.FINAL and "content" in row):
@@ -63,6 +95,7 @@ class CaseFetch:
         ready = []
         for item in rows:
             cid = item["case_id"]
+            session = item["mcp_session_id"]
             if item["fetch_status"] in ("fetched", "unreachable"):
                 continue
             await self.repo.write(
@@ -75,12 +108,12 @@ class CaseFetch:
                 deadline = monotonic() + self.max_s
                 delays = iter(self.retry)
                 while True:
-                    status = await self.source.status(cid)
+                    status = await self.source.status(cid, session)
                     if status == "completed":
                         break
                     if status is None and (delay := next(delays, None)) is not None:
                         await asyncio.sleep(delay)
-                    elif status == "running" and monotonic() < deadline:
+                    elif status in ("queued", "running") and monotonic() < deadline:
                         await asyncio.sleep(min(self.poll_s, max(0, deadline - monotonic())))
                     else:
                         raise ValueError(
@@ -88,7 +121,7 @@ class CaseFetch:
                             if status is None
                             else f"案例状态：{status}（未在期限内完成）"
                         )
-                snapshot = await self.source.result(cid)
+                snapshot = await self.source.result(cid, session)
                 detected = next(
                     e
                     for e in reversed(history)

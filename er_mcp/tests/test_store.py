@@ -30,3 +30,17 @@ def test_crud_events_and_expired_lease(tmp_path: Path) -> None:
         assert all(x["case_id"] == cid and x["revision"] == 1 for x in events)
     finally:
         store.close()
+
+
+def test_unclaimed_case_expires_without_allowing_late_claim(tmp_path: Path) -> None:
+    store = SqlCaseStore(f"sqlite:///{tmp_path / 'cases.db'}")
+    try:
+        cid = store.create(ResearchTask.from_dict({"question": "q"}), None, now=1)
+        assert store.expire_stale(now=61) == 0
+        assert not store.claim(cid, "late", now=61.1, expires_at=91.1)
+        assert store.expire_stale(now=61.1) == 1
+        assert store.get(cid)["status"] == "interrupted"
+        assert store.events(cid, 1, 10)[0]["data"]["stop_reason"] == "QUEUE_TIMEOUT"
+        assert store.expire_stale(now=62) == 0
+    finally:
+        store.close()

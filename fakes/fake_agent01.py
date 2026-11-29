@@ -1,7 +1,11 @@
 import asyncio
 import json
 import re
+import shlex
+import sys
 from collections.abc import AsyncIterator, Awaitable
+from os import environ
+from pathlib import Path
 from time import monotonic
 from typing import Any, Literal, Self
 from uuid import uuid4
@@ -10,7 +14,6 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from harness.adapters.mas_mcp.mas_mcp_case_source import FakeCaseDataSource
 from harness.ports import Row
 from harness.settings import Settings
 from harness.tests.fixtures import invoke_chat_official as official
@@ -75,7 +78,6 @@ def reply_problem(body: ResumeBody, questions: list[Row]) -> str | None:
 
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="Fake Agent01")
-    source = FakeCaseDataSource(settings.fake_mcp_url)
     sessions: dict[str, tuple[float, list[str]]] = {}
     pending: dict[tuple[str, str], Row] = {}
     expired_once: set[tuple[str, str]] = set()
@@ -165,14 +167,14 @@ def create_app(settings: Settings) -> FastAPI:
                 return
             if not resume and mode == "permission":
                 for packet in ask(
-                    "permission_interrupt", "是否允许调用 run_eviroute_case？", "工具权限", [ALLOW, DENY]
+                    "permission_interrupt", "是否允许调用 科研案例？", "工具权限", [ALLOW, DENY]
                 ):
                     yield packet
                 return
             if resume and held and held["source"] == "permission_interrupt":
                 chosen = resume.answers[0].selected_options if resume.answers else []
                 if resume.status == "skipped" or chosen != [ALLOW]:
-                    yield emit(official.error(session, request_id, "用户未允许调用 run_eviroute_case"))
+                    yield emit(official.error(session, request_id, "用户未允许调用 科研案例"))
                     return
             history.append(query)
             yield emit(official.processing_status(session, request_id, True))
@@ -198,12 +200,30 @@ def create_app(settings: Settings) -> FastAPI:
                 }
             show = mode != "hide_tool_calls"
             parallel = mode == "parallel"
+            script = Path(__file__).resolve().parents[1] / "skills/evidenceroute/scripts/er_case.py"
+            argv = [
+                script.as_posix(),
+                "run",
+                "--question",
+                args["question"],
+                "--scenario",
+                args["scenario"],
+            ]
+            if "task_context" in args:
+                argv.extend(("--task-context", json.dumps(args["task_context"], ensure_ascii=False)))
+            command = shlex.join(["python3", *argv])
+            case_tool_id = uuid4().hex
             calls: list[tuple[str, str, Row, Awaitable[str]]] = [
-                ("run_eviroute_case", uuid4().hex, args, mcp(source, args))
+                (
+                    "bash",
+                    case_tool_id,
+                    {"command": command, "timeout": 900},
+                    mcp(settings.fake_mcp_url, argv),
+                )
             ]
             if parallel:
                 calls += [
-                    ("get_evidence_detail", uuid4().hex, {"evidence_id": "E-001"}, evidence_detail()),
+                    ("bash", uuid4().hex, {"command": "echo 模拟证据详情"}, evidence_detail()),
                     ("read_file", uuid4().hex, {"path": "notes/summary.md"}, read_file()),
                 ]
             if show:
@@ -228,8 +248,16 @@ def create_app(settings: Settings) -> FastAPI:
                     yield emit(official.error(session, request_id, f"本地 mock MCP 失败：{result}"))
                     await asyncio.gather(*tasks)
                     return
-                if name == "run_eviroute_case":
-                    case_result = json.loads(result)
+                if tool_id == case_tool_id:
+                    header, _, tail = result.partition("\n")
+                    terminal, _, payload = tail.partition("\n")
+                    envelope = (
+                        json.loads(payload)
+                        if payload and json.loads(terminal)["status"] == "completed"
+                        else {}
+                    )
+                    case_result = envelope.get("result") or json.loads(header)
+                    case_result.setdefault("decision", "待完成")
                 if show:
                     yield emit(official.tool_result(session, request_id, name, tool_id, result))
             assert case_result
@@ -256,9 +284,23 @@ def create_app(settings: Settings) -> FastAPI:
     return app
 
 
-async def mcp(source: FakeCaseDataSource, args: Row) -> str:
-    result = await source.call("run_eviroute_case", args)
-    return json.dumps(result, ensure_ascii=False)
+async def mcp(url: str, argv: list[str]) -> str:
+    # Use the same CLI as the installed Skill; do not inherit live cloud credentials.
+    env = {k: environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in environ}
+    env.update(ER_MCP_URL=url, ER_MCP_API_KEY="dev-key", PYTHONUTF8="1")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, *argv, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        async with asyncio.timeout(900):
+            stdout, _ = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if process.returncode:
+        raise ValueError(f"Skill 脚本退出码：{process.returncode}")
+    return stdout.decode("utf-8")
 
 
 async def evidence_detail() -> str:

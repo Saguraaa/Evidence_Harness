@@ -57,8 +57,8 @@ export const actionNames: Record<string, string> = {
   AUDIT_METHOD: '审查方法',
   AUDIT_DATASET: '审查数据集',
 };
-export const spanName = (label: string) =>
-  actionNames[label] || label.replace('run_eviroute_case', '科研案例工具');
+export const spanName = (label: string, caseTool = false) =>
+  label === 'bash' && caseTool ? '科研案例（bash）' : actionNames[label] || label;
 export type Row = {
   span: Span;
   ev: Event;

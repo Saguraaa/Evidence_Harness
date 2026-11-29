@@ -13,7 +13,7 @@ from harness.events.redact import redact
 from harness.ports import Agent01Client, DomainError, Repo, Row, Statement
 from harness.settings import Settings
 
-from .case_fetch import CaseFetch, detect_cases
+from .case_fetch import CaseFetch, case_header, detect_cases, is_case_tool
 from .common import MalformedEvent, event, ident, need, one
 from .span_builder import millis
 
@@ -355,7 +355,8 @@ class Runs:
                         data={"input": arguments, "agent_id": "Agent01 · " + label},
                     )
                     turn.tools[tool_id] = span
-                    if "run_eviroute_case" in label:
+                    if is_case_tool(label, arguments):
+                        span.data["case_tool"] = True
                         turn.placeholders[tool_id] = Span(
                             id=ident("sp"),
                             parent_span_id=span.id,
@@ -387,14 +388,11 @@ class Runs:
                     span.ended_at = ts
                     span.status = "error" if span.status == "error" else "ok"
                     span.data["output"] = result
-                    if "run_eviroute_case" in row["tool_name"]:
-                        mapped = detect_cases([(name, row)])
-                        for cid in mapped:
-                            p = turn.placeholders.get(tool_id)
-                            if p and any(pair[1] is p for pair in turn.associations.values()):
-                                p = None
-                            turn.associations[cid] = (span, p)
-                        if not mapped and (p := turn.placeholders.get(tool_id)):
+                    if span.data.get("case_tool") and row["tool_name"] == "bash":
+                        p = turn.placeholders.get(tool_id)
+                        if header := case_header(result):
+                            turn.associations[header[0]] = (span, p)
+                        elif p:
                             p.ended_at, p.status = ts, span.status
             elif kind == EventType.USAGE:
                 meta = need(row, dict, "metadata")
@@ -459,9 +457,10 @@ class Runs:
                     continue
                 turn.known[cid] = method
                 anchor, placeholder = turn.associations.get(cid, (None, None))
+                header = case_header(anchor.data["output"]) if anchor else None
                 stmt = (
-                    "INSERT INTO run_cases VALUES (?,?,?,'pending',NULL) ON CONFLICT(run_id,case_id) DO UPDATE SET detected_by=excluded.detected_by",
-                    (run_id, cid, method),
+                    "INSERT INTO run_cases(run_id,case_id,detected_by,fetch_status,mcp_session_id) VALUES (?,?,?,'pending',?) ON CONFLICT(run_id,case_id) DO UPDATE SET detected_by=excluded.detected_by,mcp_session_id=excluded.mcp_session_id",
+                    (run_id, cid, method, header[1] if header else None),
                 )
                 await self.repo.emit(
                     event(

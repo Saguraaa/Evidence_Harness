@@ -35,7 +35,6 @@ class Container:
             cases = cases or MasMcpCaseSource(
                 settings.mas_mcp_url,
                 settings.mas_mcp_api_key,
-                signer if settings.mas_mcp_gateway_auth == "iam" else None,
             )
         if picker is None:
             picker = (

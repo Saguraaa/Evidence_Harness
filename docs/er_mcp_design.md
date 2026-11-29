@@ -209,6 +209,8 @@ Evidence_Harness/
 
 ## 6. 逐段验证（每一步只引入一个新变量；前一步通过，才进入下一步）
 
+> §6.3 的前置：提前完成 Skill 指引阶段 B 的本地 Harness 改造、阶段 C 的 4.2/4.3 无凭据脚本，以及 §6.0 离线回归。云部署、打包上传、发布仍依原顺序和批准门槛执行。若在本地用模拟 Agent01 触发 Skill，明确记录这是 §6.3 的本机替身；真实 Agent01 的 Skill 执行仍在 §6.5 验证。
+
 | 步骤 | 内容 | 命令或地点 | 通过标准 | 是否发真实请求 |
 |---|---|---|---|---|
 | 6.0 | 第 5 节全部测试 | 本机 | 全部通过，包括一致性测试 | 否 |
@@ -242,8 +244,8 @@ Evidence_Harness/
 - 使用客户端指定的 `Mcp-Session-Id` 发送初始化及后续请求，记录状态、响应会话头以及复用该 ID 后案例能否查回；不预设平台接受该 ID 或保证亲和性。
 - 用 `start_case` 启动一个可观察的案例，拿到 `case_id` 后整整 5 分钟不发送轮询，再用同一 MCP 会话查状态和事件时间戳，确认后台是否继续执行；记录终态或中断原因。
 
-**Skill 包阶段待办（本次不实现）**：
-- `er_case.py` 第一行同时输出 `case_id` 和 `mcp_session_id`；`wait/status/result` 支持 `--mcp-session`，将该 ID 作为 `Mcp-Session-Id` 发送。Harness 从 bash 工具结果第一行读取并保存该 ID，拉取该案例时复用该请求头，以利用平台微虚拟机亲和性（是否支持由 §6.4 实测）。此 ID 与子 Agent InvokeChat 会话 ID 无关。
+**§6.3 前置实现**：
+- `er_case.py` 第一行同时输出 `case_id` 和 `mcp_session_id`；`wait/status/result/evidence/trace` 支持 `--mcp-session`，将该 ID 作为 `Mcp-Session-Id` 发送。Harness 从 bash 工具结果第一行读取并保存该 ID，拉取该案例时复用该请求头，以利用平台微虚拟机亲和性（是否支持由 §6.4 实测）。此 ID 与子 Agent InvokeChat 会话 ID 无关。
 - 超过 60 秒仍未被认领的 `queued` 案例标记为 `interrupted`，并测试与 worker 认领之间的竞态。
 
 **6.4 凭据问题**：云端运行时需要能签名的凭据。先查运行时有没有委托或临时凭证的机制（文档里提到 `agentIdentity::getResourceSts`）：

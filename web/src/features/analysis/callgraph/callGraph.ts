@@ -151,7 +151,7 @@ export function callGraph(rows: Row[], now: number) {
       id: row.span.id,
       kind: 'span',
       span: row.span,
-      label: spanName(row.span.label),
+      label: spanName(row.span.label, row.span.data?.case_tool === true),
       short: subtitle(row.span),
       note: '',
       inferred: row.span.relation === 'inferred',

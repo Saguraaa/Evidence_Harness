@@ -9,6 +9,8 @@ from er_mcp.domain.models import ResearchTask
 
 from .migrations import cases, events, metadata
 
+QUEUE_TIMEOUT_S = 60
+
 
 class SqlCaseStore:
     def __init__(self, url: str) -> None:
@@ -59,7 +61,7 @@ class SqlCaseStore:
         return task.case_id
 
     def claim(self, case_id: str, owner: str, *, now: float, expires_at: float) -> bool:
-        where = (cases.c.status == "queued",)
+        where = (cases.c.status == "queued", cases.c.created_at >= now - QUEUE_TIMEOUT_S)
         return self._change(
             case_id,
             where,
@@ -106,19 +108,24 @@ class SqlCaseStore:
     def expire_stale(self, *, now: float) -> int:
         from contextlib import nullcontext
 
-        stale = (cases.c.status == "running", cases.c.lease_expires_at <= now)
-        with self.lock or nullcontext(), self.engine.connect() as db:
-            ids = list(db.scalars(select(cases.c.case_id).where(*stale)))
-        return sum(
-            self._change(
-                cid,
-                stale,
-                {"status": "interrupted", "lease_owner": None, "lease_expires_at": None},
-                now,
-                ("case.finished", {"status": "interrupted", "stop_reason": "LEASE_EXPIRED"}),
+        count = 0
+        for stale, reason in (
+            ((cases.c.status == "running", cases.c.lease_expires_at <= now), "LEASE_EXPIRED"),
+            ((cases.c.status == "queued", cases.c.created_at < now - QUEUE_TIMEOUT_S), "QUEUE_TIMEOUT"),
+        ):
+            with self.lock or nullcontext(), self.engine.connect() as db:
+                ids = list(db.scalars(select(cases.c.case_id).where(*stale)))
+            count += sum(
+                self._change(
+                    cid,
+                    stale,
+                    {"status": "interrupted", "lease_owner": None, "lease_expires_at": None},
+                    now,
+                    ("case.finished", {"status": "interrupted", "stop_reason": reason}),
+                )
+                for cid in ids
             )
-            for cid in ids
-        )
+        return count
 
     def get(self, case_id: str) -> dict[str, Any] | None:
         from contextlib import nullcontext

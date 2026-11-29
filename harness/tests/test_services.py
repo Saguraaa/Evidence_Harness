@@ -20,11 +20,11 @@ class CaseFake:
         self.status_calls = 0
         self.result_calls = 0
 
-    async def status(self, case_id: str) -> str | None:
+    async def status(self, case_id: str, mcp_session_id: str | None = None) -> str | None:
         self.status_calls += 1
         return next(self.states)
 
-    async def result(self, case_id: str) -> CaseSnapshot:
+    async def result(self, case_id: str, mcp_session_id: str | None = None) -> CaseSnapshot:
         self.result_calls += 1
         return CaseSnapshot(
             case_id=case_id,
@@ -70,7 +70,11 @@ def test_retry_and_replay(tmp_path: Path) -> None:
             run = await c.runs.row(rid)
             ev = event(run, EventType.DETECTED, {"case_id": cid})
             await c.repo.emit(
-                ev, ("INSERT INTO run_cases VALUES (?,?,'text','pending',NULL)", (rid, cid))
+                ev,
+                (
+                    "INSERT INTO run_cases(run_id,case_id,detected_by,fetch_status,fetched_at) VALUES (?,?,'text','pending',NULL)",
+                    (rid, cid),
+                ),
             )
             await CaseFetch(c.repo, source, 10, retry=(0, 0, 0), poll_s=0).fetch(run)
             events = c.observability.stream(ev.id)

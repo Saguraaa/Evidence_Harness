@@ -11,7 +11,6 @@ import {
   type DisplayRow,
   type Event,
   type Span,
-  actionNames,
   concurrency,
   displayRows,
   duration,
@@ -379,7 +378,7 @@ export function Trace({ events }: { events: Event[] }) {
                         )}
                       </span>
                       <i style={{ background: colors[s.kind] }} />
-                      <span className="label">{spanName(s.label)}</span>
+                      <span className="label">{spanName(s.label, s.data?.case_tool === true)}</span>
                     </div>
                   );
                 })}
@@ -420,7 +419,7 @@ export function Trace({ events }: { events: Event[] }) {
         <Status status={current.span.status} />
       </div>
       <div className="detail-card">
-        <strong>{actionNames[current.span.label] || current.span.label}</strong>
+        <strong>{spanName(current.span.label, current.span.data?.case_tool === true)}</strong>
         <div className="detail-meta">
           <span>
             <Icon name="clock" size={14} />{' '}
