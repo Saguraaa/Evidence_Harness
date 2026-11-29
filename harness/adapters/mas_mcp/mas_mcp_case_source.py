@@ -3,8 +3,9 @@ from uuid import uuid4
 
 import httpx
 
+from agentarts_client.signing import V11Signer
+from agentarts_client.sse import sse
 from contracts import CaseSnapshot, ErrorCode, Step
-from harness.adapters.agentarts.invoke_chat import V11Signer, sse
 from harness.ports import DomainError, Row
 
 

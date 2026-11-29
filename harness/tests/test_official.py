@@ -9,6 +9,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from agentarts_client.sse import frames
 from contracts import (
     CaseSnapshot,
     ErrorCode,
@@ -21,7 +22,6 @@ from contracts import (
     Step,
 )
 from fakes.fake_agent01 import create_app
-from harness.adapters.agentarts.invoke_chat import frames
 from harness.adapters.native.folder_picker import FixedFolderPicker
 from harness.adapters.sqlite.repos import SQLiteRepo
 from harness.container import Container

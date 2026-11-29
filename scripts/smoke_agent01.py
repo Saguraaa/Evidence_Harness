@@ -4,7 +4,8 @@ import logging
 
 from ulid import ULID
 
-from harness.adapters.agentarts.invoke_chat import InvokeChatClient, V11Signer
+from agentarts_client.invoke_chat import InvokeChatClient
+from agentarts_client.signing import V11Signer
 from harness.settings import Settings
 
 LOG = logging.getLogger(__name__)
@@ -25,7 +26,10 @@ async def main() -> int:
     if not args.live or settings.harness_mode != "live":
         LOG.error("真实联调未启用：需 HARNESS_MODE=live 和显式 --live；未发送请求。")
         return 2
-    agent = InvokeChatClient(settings.agent01_chat_url, V11Signer(settings))
+    signer = V11Signer(
+        settings.huaweicloud_sdk_ak, settings.huaweicloud_sdk_sk, settings.agentarts_region
+    )
+    agent = InvokeChatClient(settings.agent01_chat_url, signer)
     session = f"ER-{ULID()}"
     for query in ("你好，请用一句话介绍你的职责。", "请重复刚才的职责，不要查询资料。"):
         final = False

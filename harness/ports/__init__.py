@@ -2,16 +2,11 @@ from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-from contracts import CaseSnapshot, ErrorCode, Event
+from contracts import CaseSnapshot, Event
+from contracts.errors import DomainError as DomainError
 
 Row = dict[str, Any]
 Statement = tuple[str, Sequence[Any]]
-
-
-class DomainError(Exception):
-    def __init__(self, code: ErrorCode, message: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 class Agent01Client(Protocol):

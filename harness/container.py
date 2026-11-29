@@ -1,4 +1,5 @@
-from harness.adapters.agentarts.invoke_chat import FakeAgent01Client, InvokeChatClient, V11Signer
+from agentarts_client.invoke_chat import InvokeChatClient
+from agentarts_client.signing import V11Signer
 from harness.adapters.mas_mcp.mas_mcp_case_source import FakeCaseDataSource, MasMcpCaseSource
 from harness.adapters.native.folder_picker import FixedFolderPicker, NativeFolderPicker
 from harness.adapters.sqlite.repos import SQLiteRepo
@@ -22,10 +23,12 @@ class Container:
         picker: FolderPicker | None = None,
     ) -> None:
         self.settings = settings
-        signer = V11Signer(settings)
+        signer = V11Signer(
+            settings.huaweicloud_sdk_ak, settings.huaweicloud_sdk_sk, settings.agentarts_region
+        )
         self.repo = repo or SQLiteRepo(settings.data_dir / "harness.db")
         if settings.harness_mode == "fake":
-            agent = agent or FakeAgent01Client(settings.fake_agent01_url)
+            agent = agent or InvokeChatClient(settings.fake_agent01_url, None)
             cases = cases or FakeCaseDataSource(settings.fake_mcp_url)
         else:
             agent = agent or InvokeChatClient(settings.agent01_chat_url, signer)
