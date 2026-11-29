@@ -18,3 +18,5 @@
 | `adapters/agents/prompts.py` | `adapters/agentarts_runtime.py` | `3fbb808ceb39e669f718af8d27a24cb8e463d340ca189578cdd13eb759b0d9bb` | 保留动作指令、上下文拼接和 JSON 对象抽取；增加动作必需字段检查，不移植旧传输。 |
 
 批次 3：`domain/models.py` 为 AgentResult 增加可选观测元数据；`domain/orchestrator.py` 增加 runner 注入的时限判断，超时走既有规则化报告路径。默认不注入时限时保持原调度。
+
+2026-11-29：有意修订 `adapters/agents/prompts.py` 内八项源动作指令，对照原仓库 `docs/agent_prompts.md`、`EXPECTED_FIELDS` 和领域消费者，明确字段及元素类型。真实 Agent05 曾把 `findings` 返回为对象，故对 `AUDIT_DATASET` 明确要求对象数组、`condition_gaps` 字符串数组和 `unknown`。不修改源仓库、领域规则及校验合同。

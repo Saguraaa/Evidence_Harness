@@ -34,3 +34,4 @@
 2026-11-29：§6.1 前用真实编排步骤号隔离子 Agent 会话；异常日志仅保留异常类型和调用栈位置，失败结果及事件只存通用错误；案例轮询改为 0.5 秒，租约清理按服务实例每 5 秒最多一次。Skill 会话复用、queued 超时和 §6.4 两项云端实测延后，见设计和 Skill 待办。
 2026-11-29：Agent02 单次真实形状诊断证实正文 patch_segment final 不含 is_complete，随后只在独立完成标记带 is_complete:true。当前代码和 fixture 在正文帧要求该字段，导致 Agent02 未进入 JSON 校验。先保存形状并停止；后续修复应严格区分正文与结束标记，生产、fixture 和 Fake 同步，不加兼容回退。
 2026-11-29：七个 Agent 实测一致：正文 `patch_segment` final 不带 `is_complete`，随后 `chat.usage_summary`，最后是独立 `is_complete:true`。两条调用链共享 TurnAssembler，拒绝混合完成帧及缺失结束标记；fixture、Fake 和七份脱敏帧序列回归同步。空 patch 保留 delta；`append` 追加、`replace_turn` 替换整轮，按《AgentArts API参考》InvokeChat 的 final_mode 定义实现，两种模式未实测。本条替代 11-26 的旧长度启发规则。
+2026-11-29：按原 MAS `docs/agent_prompts.md` 和领域实际读法复核八项子 Agent 动作指令。Agent05 实测 `findings` 返回对象，明确改为对象数组，写明 `dimension/status/severity/finding`、`condition_gaps` 和 `unknown`；保留 `EXPECTED_FIELDS` 不变，不改云端 Agent 配置。

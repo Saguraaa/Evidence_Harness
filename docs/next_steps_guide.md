@@ -176,3 +176,4 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | 07 / `FINAL_SYNTHESIS` | 46.734 秒 / 13 | #11 | #13 | 无 | JSON 对象；`decision`、`summary`、`recommendations`、`limitations`、`unresolved_questions`、`evidence_ids_used` 齐全，类型符合 |
 
 未观察到追问、暂停、中断或 `chat.error`。所有事件数据帧均有 `event:` 行且 `session_id` 与请求一致；带 `request_id` 的数据帧中，仅 `context.usage` 与响应请求 ID 不同。Agent03 的 #14 是无 `event:`、无 `data:` 的块，不计为业务事件。Agent03～07 的 JSON 均从拼接后的 `chat.delta` 取得；这里只诊断 JSON 形状，不代表生产 §6.1 已通过。所有实测仅覆盖 `patch_segment`，未观察到 `append` 或 `replace_turn`。Agent05 的动作输出类型差异与双帧组装是两个问题，均不擅自放宽。采集结束时未修改代码或平台配置；后续本地改动和复验见下。
+**统一组装与动作指令修订：本地 §6.0 预验收**。Python 67 项通过（含七份实测形状在 Harness 和 er_mcp 的双端回放、异常尾帧、Agent05 对象不被接受及五组原 MAS 领域一致性）；Ruff、mypy、Fake E2E、Prettier、Vitest 72 项和生产构建通过。原 MAS 清单哈希与联调前一致。两项改动待分别批准提交；尚未发出重新验收 §6.1 的真实请求。
