@@ -140,7 +140,8 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | 3.2 新环境两轮 smoke | 同一 session，两轮各 9 帧，均有 id/event/data；event_type 均在顶层且一致。每轮均观察到 usage_summary；未观察到 processing_status 或 keepalive，另有一帧名称未单列。 | 两轮 smoke 通过 | 仅发两次；用户已在 Harness 页面确认最终正文、deepseek-flash 节点和耗时；截图根运行 5.91 s（不是模型耗时）。3.2 普通对话通过。 |
 | 3.3 本地构建准备 | 已在独立目录准备 Dockerfile 及 17 个 MAS 运行文件；逐文件哈希与源文件相同，未复制凭据或运行数据。 | 按 Runbook | 2026-11-29：Docker Desktop 已本地构建 `evidenceroute-mas:arm64-local`，确认镜像为 `linux/arm64`；隔离容器内 `/mcp` 初始化、列出 5 个工具及不存在的案例返回 `found:false` 均通过。用户在本机已将镜像推送至西南-贵阳一 SWR 的 `llz-evidence/evidenceroute-mas:20261129-arm64`；推送返回的摘要 `sha256:3cedf450f7b1c4b089587ab6806181838d29429296fda88bdfeeed490ebb4d78` 与已验证的本地镜像一致。尚未部署或验证托管端点。 |
 | Skill 前置条件（11/29） | 已核对既有两轮 smoke 和 SWR 摘要；本轮 7 项基线均通过（pytest 32、Vitest 72）；原 MAS 快照文件摘要与创建时一致，沿用供收尾比对。 | 一致 | 保留现有双 final 修复，按独立主题处理，不混入阶段 B；阶段 A 尚未创建运行时。 |
-| er_mcp 批次 1：共享 AgentArts 客户端（11/29） | Ruff 格式与 lint、mypy（31 个源文件）、pytest（32 项）、离线 Fake E2E、前端格式检查、Vitest（72 项）及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 符合设计 §4、§5 的 Harness 回归要求 | 仅本机 mock；未发真实请求。批次 1 待确认提交；此项不代表 §6.0 全部通过。 |
+| er_mcp 批次 1：共享 AgentArts 客户端（11/29） | Ruff 格式与 lint、mypy（31 个源文件）、pytest（32 项）、离线 Fake E2E、前端格式检查、Vitest（72 项）及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 符合设计 §4、§5 的 Harness 回归要求 | 仅本机 mock；未发真实请求。批次 1 已提交为 `7fb7ce9`；此项不代表 §6.0 全部通过。 |
+| er_mcp 批次 2：领域一致性（11/29） | 原仓库与新版在 demo 和四个场景的决策、停止原因、动作序列、论断及证据 ID 集合完全一致；两项观察者测试通过。pytest 共 39 项；Ruff 格式和 lint、mypy 均通过；原 MAS 哈希与联调前一致。 | 符合设计 §3.2、§5.2，与 §5.3 的领域回调要求一致 | 仅本地 mock；实际事件入库和 §6.0 全量验收留待后续批次。 |
 | MCP 运行时 API Key 认证的请求头 | | | |
 | Authorization 是否透传到容器 / 是否返回 Mcp-Session-Id | | | |
 | Skill 导入结果 / 校验报错 | | | |

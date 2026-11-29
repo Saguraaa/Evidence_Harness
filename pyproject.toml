@@ -19,4 +19,4 @@ exclude = ["agentarts_client/vendor"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["harness/tests"]
+testpaths = ["harness/tests", "er_mcp/tests"]

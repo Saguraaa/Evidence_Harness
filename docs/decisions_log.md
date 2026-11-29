@@ -27,3 +27,4 @@
 2026-11-27：本轮 Python 基线检查使用仓库内已有的 `.uv-cache` 并启用离线模式；默认用户缓存初始化失败，当前执行权限也无法访问项目 Python。经本地执行授权后，四项 Python 检查全部通过；不改项目配置。MAS 联调前哈希快照使用独立文件 `.local/mas-live-before.json`，不覆盖演示快照。
 2026-11-28：实测与文档不一致：真实普通对话每轮在带空正文的 patch_segment final 后另发仅含 event_type/is_complete/session_id/request_id 的 final。生产按两种帧职责严格区分，不覆盖已收正文，不把结束标记当案例文本；同步修改 fixture 和 Fake，并加回归测试。
 2026-11-29：er_mcp 批次 1 将 V11 IAM 签名、InvokeChat 和 SSE 提取到 agentarts_client，官方 SDK 原样搬迁；签名参数由调用方注入，共用错误类型保持原有错误处理。未改变请求与事件格式，既有双 final 修复单独归档。Harness 本地回归通过（pytest 32、Fake E2E、Vitest 72、前端构建、Ruff、mypy）；原 MAS 哈希与联调前基线一致。
+2026-11-29：新版 er_mcp 设计取代 implementation_plan 的 D13 原样部署和 E0 只读导入加子类的方案；保留 E0 后续扩展范围。批次 2 将 MAS 核心复制到领域层，来源及 SHA-256 见 PROVENANCE.md；领域编排通过 AgentPort 调用，mock_mode 显式注入。观察者使用调用上下文现成的账本快照，不额外刷新账本；回调收到副本，不改写领域状态。观察者和 mock 共用原有动作映射，不复制旧网络协议。保留原阈值、路由、停止与错误处理。五组 mock 一致性（含 demo）与两项观察者测试通过，原 MAS 哈希不变。
