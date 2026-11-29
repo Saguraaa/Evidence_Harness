@@ -142,6 +142,7 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | Skill 前置条件（11/29） | 已核对既有两轮 smoke 和 SWR 摘要；本轮 7 项基线均通过（pytest 32、Vitest 72）；原 MAS 快照文件摘要与创建时一致，沿用供收尾比对。 | 一致 | 保留现有双 final 修复，按独立主题处理，不混入阶段 B；阶段 A 尚未创建运行时。 |
 | er_mcp 批次 1：共享 AgentArts 客户端（11/29） | Ruff 格式与 lint、mypy（31 个源文件）、pytest（32 项）、离线 Fake E2E、前端格式检查、Vitest（72 项）及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 符合设计 §4、§5 的 Harness 回归要求 | 仅本机 mock；未发真实请求。批次 1 已提交为 `7fb7ce9`；此项不代表 §6.0 全部通过。 |
 | er_mcp 批次 2：领域一致性（11/29） | 原仓库与新版在 demo 和四个场景的决策、停止原因、动作序列、论断及证据 ID 集合完全一致；两项观察者测试通过。pytest 共 39 项；Ruff 格式和 lint、mypy 均通过；原 MAS 哈希与联调前一致。 | 符合设计 §3.2、§5.2，与 §5.3 的领域回调要求一致 | 仅本地 mock；实际事件入库和 §6.0 全量验收留待后续批次。 |
+| er_mcp 批次 3：本地服务与适配器（11/29） | pytest 49 项、Ruff、mypy 通过；模拟 SSE 覆盖签名、成功、错误、追问、截断、缺字段及超时；本机 MCP 工具、SQLite 事件/租约、案例等待和超时降级测试通过。Mock CLI 案例完成，原 MAS 哈希与联调前一致。 | 本地测试通过；未验证真实 IAM 入口 | 第 6.1 步前不发真实请求；镜像和部署文档留给批次 4。 |
 | MCP 运行时 API Key 认证的请求头 | | | |
 | Authorization 是否透传到容器 / 是否返回 Mcp-Session-Id | | | |
 | Skill 导入结果 / 校验报错 | | | |

@@ -159,6 +159,7 @@ class AgentResult:
     error: str | None = None
     latency_ms: int = 0
     estimated_tokens: int = 0
+    observability: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict
 from typing import Any
@@ -30,10 +31,12 @@ class EviRouteOrchestrator:
         *,
         mock_mode: bool = False,
         observer: RunObserver = _NULL_OBSERVER,
+        deadline_reached: Callable[[], bool] | None = None,
     ) -> None:
         self.agent = agent
         self.mock_mode = mock_mode
         self.observer = observer
+        self.deadline_reached = deadline_reached or (lambda: False)
         self.max_agent_calls = max(3, int(max_agent_calls))
         self.max_rounds = max(1, int(max_rounds))
         self.min_evidence_coverage = min_evidence_coverage
@@ -63,34 +66,40 @@ class EviRouteOrchestrator:
         stop_reason = "STOP_NO_REMAINING_ACTION"
         current_state = self.evaluator.evaluate(task, ledger, call_limit, round_limit)
 
-        # 第一步固定为论断拆解；后续所有动作由状态和场景策略决定。
-        first = self._invoke(1, Action.DECOMPOSE_CLAIMS, task, ledger, current_state, previous_results)
-        calls += 1
-        action_counts[Action.DECOMPOSE_CLAIMS.value] = 1
-        total_tokens += first.estimated_tokens
-        total_latency += first.latency_ms
-        self._apply_result(Action.DECOMPOSE_CLAIMS, first, ledger)
-        if first.success:
-            completed.add(Action.DECOMPOSE_CLAIMS.value)
-        else:
-            failed_counts[Action.DECOMPOSE_CLAIMS.value] = 1
-        after = self.evaluator.evaluate(task, ledger, call_limit - calls, round_limit)
-        traces.append(
-            self._trace(
-                1,
-                Action.DECOMPOSE_CLAIMS,
-                first,
-                "初始化：将科研决策问题拆解为可核验论断",
-                1.0,
-                current_state,
-                after,
+        if not self.deadline_reached():
+            # 第一步固定为论断拆解；后续所有动作由状态和场景策略决定。
+            first = self._invoke(
+                1, Action.DECOMPOSE_CLAIMS, task, ledger, current_state, previous_results
             )
-        )
-        previous_results.append(_compact_result(first))
-        current_state = after
+            calls += 1
+            action_counts[Action.DECOMPOSE_CLAIMS.value] = 1
+            total_tokens += first.estimated_tokens
+            total_latency += first.latency_ms
+            self._apply_result(Action.DECOMPOSE_CLAIMS, first, ledger)
+            if first.success:
+                completed.add(Action.DECOMPOSE_CLAIMS.value)
+            else:
+                failed_counts[Action.DECOMPOSE_CLAIMS.value] = 1
+            after = self.evaluator.evaluate(task, ledger, call_limit - calls, round_limit)
+            traces.append(
+                self._trace(
+                    1,
+                    Action.DECOMPOSE_CLAIMS,
+                    first,
+                    "初始化：将科研决策问题拆解为可核验论断",
+                    1.0,
+                    current_state,
+                    after,
+                )
+            )
+            previous_results.append(_compact_result(first))
+            current_state = after
 
         # 每轮根据当前状态重新生成候选动作；新证据进入账本后会使核验动作重新开放。
         for route_round in range(1, round_limit + 1):
+            if self.deadline_reached():
+                stop_reason = "STOP_TIME_LIMIT"
+                break
             if calls >= call_limit:
                 stop_reason = "STOP_BUDGET_EXHAUSTED"
                 break
@@ -151,7 +160,10 @@ class EviRouteOrchestrator:
 
         # Agent07负责生成报告；若预算已耗尽，则使用经过账本校验的规则化降级报告。
         synthesis: dict[str, Any] = {}
-        if calls < call_limit:
+        if self.deadline_reached():
+            stop_reason = "STOP_TIME_LIMIT"
+            synthesis = {"synthesis_error": "案例达到时限，使用规则化降级报告。"}
+        elif calls < call_limit:
             before = current_state
             final_result = self._invoke(
                 len(traces) + 1, Action.FINAL_SYNTHESIS, task, ledger, current_state, previous_results
@@ -181,6 +193,10 @@ class EviRouteOrchestrator:
             previous_results.append(_compact_result(final_result))
         else:
             synthesis = {"synthesis_error": "调用预算已耗尽，未能调用Agent07；使用规则化降级报告。"}
+
+        if self.deadline_reached() and stop_reason != "STOP_TIME_LIMIT":
+            stop_reason = "STOP_TIME_LIMIT"
+            synthesis = {"synthesis_error": "案例达到时限，使用规则化降级报告。"}
 
         ledger.refresh_status()
         final_state = self.evaluator.evaluate(

@@ -28,3 +28,5 @@
 2026-11-28：实测与文档不一致：真实普通对话每轮在带空正文的 patch_segment final 后另发仅含 event_type/is_complete/session_id/request_id 的 final。生产按两种帧职责严格区分，不覆盖已收正文，不把结束标记当案例文本；同步修改 fixture 和 Fake，并加回归测试。
 2026-11-29：er_mcp 批次 1 将 V11 IAM 签名、InvokeChat 和 SSE 提取到 agentarts_client，官方 SDK 原样搬迁；签名参数由调用方注入，共用错误类型保持原有错误处理。未改变请求与事件格式，既有双 final 修复单独归档。Harness 本地回归通过（pytest 32、Fake E2E、Vitest 72、前端构建、Ruff、mypy）；原 MAS 哈希与联调前基线一致。
 2026-11-29：新版 er_mcp 设计取代 implementation_plan 的 D13 原样部署和 E0 只读导入加子类的方案；保留 E0 后续扩展范围。批次 2 将 MAS 核心复制到领域层，来源及 SHA-256 见 PROVENANCE.md；领域编排通过 AgentPort 调用，mock_mode 显式注入。观察者使用调用上下文现成的账本快照，不额外刷新账本；回调收到副本，不改写领域状态。观察者和 mock 共用原有动作映射，不复制旧网络协议。保留原阈值、路由、停止与错误处理。五组 mock 一致性（含 demo）与两项观察者测试通过，原 MAS 哈希不变。
+2026-11-29：批次 3 按新版设计采用 SQLAlchemy Core 2.x 管理案例与事件；SQLite 为本轮唯一实测后端，未启用任何云数据库或付费资源。
+2026-11-29：er_mcp 批次 3 本地实现案例执行、SQLite 租约和事件、MCP 工具注册及 IAM 适配器。案例执行时限由 runner 的单调时钟注入；真实适配器以调用超时和案例剩余时间的较小者取消请求，不重试。时限触发后复用账本降级报告，记为 STOP_TIME_LIMIT，不改正常路径的调度和阈值。MCP 无状态，应用层只在配置本地 Bearer 时检查；旧五工具保留返回形状。

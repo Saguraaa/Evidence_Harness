@@ -15,3 +15,6 @@
 | `adapters/agents/mock.py` | `agents/mock_agent.py` | `a81764825ca3eeb5315a1675a5d2f92cb36b380aa5a593264e7b6a5df316fe35` | 导入路径调整，与领域观察者共享原有 action → Agent 映射；模拟结果不变。 |
 | `domain/routing.py` | `adapters/agentarts_runtime.py` | `3fbb808ceb39e669f718af8d27a24cb8e463d340ca189578cdd13eb759b0d9bb` | 只提取 ACTION_AGENT 映射；不复制旧协议或网络调用。 |
 | `ports.py` | `agents/base_agent.py` | `627e91bc44a17405ad18e6f6583cd4cd9809fc82c13293a9b141bf33f9f90d40` | 保留 invoke 签名，重命名为 AgentPort；新增观察者协议和空实现。 |
+| `adapters/agents/prompts.py` | `adapters/agentarts_runtime.py` | `3fbb808ceb39e669f718af8d27a24cb8e463d340ca189578cdd13eb759b0d9bb` | 保留动作指令、上下文拼接和 JSON 对象抽取；增加动作必需字段检查，不移植旧传输。 |
+
+批次 3：`domain/models.py` 为 AgentResult 增加可选观测元数据；`domain/orchestrator.py` 增加 runner 注入的时限判断，超时走既有规则化报告路径。默认不注入时限时保持原调度。
