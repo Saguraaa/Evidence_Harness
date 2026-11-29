@@ -133,6 +133,10 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | er_mcp 批次 2：领域一致性（11/29） | 原仓库与新版在 demo 和四个场景的决策、停止原因、动作序列、论断及证据 ID 集合完全一致；两项观察者测试通过。pytest 共 39 项；Ruff 格式和 lint、mypy 均通过；原 MAS 哈希与联调前一致。 | 符合设计 §3.2、§5.2，与 §5.3 的领域回调要求一致 | 仅本地 mock；实际事件入库和 §6.0 全量验收留待后续批次。 |
 | er_mcp 批次 3：本地服务与适配器（11/29） | pytest 49 项、Ruff、mypy 通过；模拟 SSE 覆盖签名、成功、错误、追问、截断、缺字段及超时；本机 MCP 工具、SQLite 事件/租约、案例等待和超时降级测试通过。Mock CLI 案例完成，原 MAS 哈希与联调前一致。 | 本地测试通过；未验证真实 IAM 入口 | 第 6.1 步前不发真实请求；镜像和部署文档留给批次 4。 |
 | er_mcp 批次 4：本地 ARM64 镜像（11/29） | `er-mcp:arm64-local` 已构建并确认为 `linux/arm64`，镜像清单摘要 `sha256:0e7b520b12bce6de13a4f72916298ffd6e34dca42afd9ca8e8974538fc4f2f4f`。禁用外网的 mock 容器通过 `/health`、MCP `initialize`、八个工具清单、未知案例 `found:false` 和 mock 案例结果拉取。pytest 49 项、Ruff、mypy 通过；MAS 哈希与联调前一致。 | 符合本地镜像验证标准 | 未推送、未部署、未发真实请求；批次提交后再完成 §6.0 全量验收。 |
+| er_mcp §6.0：全量本地验收（11/29） | 批次 4 提交 `3858f19` 后复验：pytest 49 项通过（含五组 MAS 领域一致性及事件测试），Ruff lint/格式、mypy 通过；Fake E2E 通过（四个模拟案例、并发、隐藏/并行工具、权限、会话轮转、追问恢复、回放和重启恢复）；前端 Prettier、Vitest 72 项和生产构建通过。原 MAS 哈希与联调前基线一致。 | §6.0 通过 | 仅本机 mock；§6.1 首次真实请求须另行批准，Agent02 检索来源仍待实测。 |
+| er_mcp §6.0：§6.1 前三处修复后复验（11/29） | pytest 53 项（含五组 MAS 一致性、独立会话、隐藏异常原文及轮询节流测试），Ruff lint/格式、mypy、Fake E2E、Prettier、Vitest 72 项及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 通过 | 未发真实请求。 |
+| §6.4：平台是否接受客户端指定的 Mcp-Session-Id | 待实测 | | |
+| §6.4：启动后不轮询 5 分钟，后台是否继续执行 | 待实测 | | |
 | MCP 运行时 API Key 认证的请求头 | | | |
 | Authorization 是否透传到容器 / 是否返回 Mcp-Session-Id | | | |
 | Skill 导入结果 / 校验报错 | | | |

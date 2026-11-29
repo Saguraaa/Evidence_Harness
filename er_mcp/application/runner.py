@@ -6,6 +6,7 @@ from time import monotonic, time
 from typing import Any
 from uuid import uuid4
 
+from er_mcp.diagnostics import log_safe_exception
 from er_mcp.domain.models import Action, AgentResult, ResearchTask
 from er_mcp.domain.orchestrator import EviRouteOrchestrator
 from er_mcp.ports import AgentPort, CaseStore, NullObserver
@@ -116,15 +117,17 @@ class CaseRunner:
                 try:
                     self.store.renew_lease(case_id, self.owner, now=now, expires_at=now + LEASE_S)
                 except Exception as exc:  # noqa: BLE001 - fail closed on lease storage errors
-                    LOG.warning("Case lease renewal failed: %s", type(exc).__name__)
+                    log_safe_exception(LOG, "Case lease renewal failed", exc)
 
     def _run(self, task: ResearchTask) -> None:
-        now = time()
-        if not self.store.claim(task.case_id, self.owner, now=now, expires_at=now + LEASE_S):
-            return
-        with self.lock:
-            self.active.add(task.case_id)
+        claimed = False
         try:
+            now = time()
+            claimed = self.store.claim(task.case_id, self.owner, now=now, expires_at=now + LEASE_S)
+            if not claimed:
+                return
+            with self.lock:
+                self.active.add(task.case_id)
             deadline = monotonic() + self.case_max_s
             observer = StoreObserver(self.store, task.case_id, self.owner)
             agent = self.agent_factory(deadline) if self.agent_factory else self.agent
@@ -140,14 +143,24 @@ class CaseRunner:
         except LeaseLost:
             return
         except Exception as exc:  # noqa: BLE001 - persist safe terminal failure at the worker boundary
-            LOG.warning("Case worker failed: %s", type(exc).__name__)
-            self.store.save_result(
-                task.case_id,
-                self.owner,
-                {"case_id": task.case_id, "status": "failed", "stop_reason": "RUN_ERROR"},
-                now=time(),
-                status="failed",
-            )
+            log_safe_exception(LOG, "Case worker failed", exc)
+            if claimed:
+                try:
+                    self.store.save_result(
+                        task.case_id,
+                        self.owner,
+                        {
+                            "case_id": task.case_id,
+                            "status": "failed",
+                            "stop_reason": "RUN_ERROR",
+                            "error": "Case execution failed",
+                        },
+                        now=time(),
+                        status="failed",
+                    )
+                except Exception as storage_exc:  # noqa: BLE001 - log without revealing DB details
+                    log_safe_exception(LOG, "Could not persist case failure", storage_exc)
         finally:
-            with self.lock:
-                self.active.discard(task.case_id)
+            if claimed:
+                with self.lock:
+                    self.active.discard(task.case_id)

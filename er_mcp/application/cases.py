@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from threading import Lock
 from time import monotonic, sleep, time
 from typing import Any
 
@@ -8,6 +9,8 @@ from er_mcp.ports import CaseStore
 from .runner import CaseRunner
 
 TERMINAL = {"completed", "failed", "interrupted"}
+POLL_S = 0.5
+EXPIRE_INTERVAL_S = 5.0
 
 
 def iso(value: float) -> str:
@@ -20,9 +23,11 @@ class CaseService:
     ) -> None:
         self.store, self.runner = store, runner
         self.wait_max_s, self.run_sync_max_s = wait_max_s, run_sync_max_s
+        self._expire_lock = Lock()
+        self._last_expire = float("-inf")
 
     def start(self, task: dict[str, Any], run_token: str | None = None) -> dict[str, Any]:
-        self.store.expire_stale(now=time())
+        self._expire_stale()
         normalized = ResearchTask.from_dict(task)
         if not normalized.question:
             raise ValueError("question 不能为空")
@@ -57,12 +62,20 @@ class CaseService:
             remaining = deadline - monotonic()
             if remaining <= 0 or (not terminal_only and row["seq"] != initial):
                 break
-            sleep(min(0.05, remaining))
+            sleep(min(POLL_S, remaining))
             row = self._get(cid)
         return row
 
+    def _expire_stale(self) -> None:
+        with self._expire_lock:
+            now = monotonic()
+            if now - self._last_expire < EXPIRE_INTERVAL_S:
+                return
+            self._last_expire = now
+            self.store.expire_stale(now=time())
+
     def _get(self, case_id: str) -> dict[str, Any] | None:
-        self.store.expire_stale(now=time())
+        self._expire_stale()
         return self.store.get(case_id)
 
     def get_status(self, case_id: str) -> dict[str, Any]:

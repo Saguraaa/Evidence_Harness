@@ -1,4 +1,5 @@
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -9,10 +10,13 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from er_mcp.container import Container
+from er_mcp.diagnostics import log_safe_exception
 from er_mcp.settings import Settings
 
 from .auth import authorized
 from .tools import build_tools
+
+LOG = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -95,12 +99,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "structuredContent": output,
                     "isError": False,
                 }
-            except (ValidationError, ValueError):
+            except ValidationError:
                 result = {
                     "content": [{"type": "text", "text": "Invalid tool arguments"}],
                     "isError": True,
                 }
-            except Exception:  # noqa: BLE001 - Do not expose secrets or storage errors over the wire.
+            except ValueError as exc:
+                log_safe_exception(LOG, "MCP tool rejected arguments", exc)
+                result = {
+                    "content": [{"type": "text", "text": "Invalid tool arguments"}],
+                    "isError": True,
+                }
+            except Exception as exc:  # noqa: BLE001 - Keep diagnostics server-side.
+                log_safe_exception(LOG, "MCP tool execution failed", exc)
                 result = {
                     "content": [{"type": "text", "text": "Tool execution failed"}],
                     "isError": True,

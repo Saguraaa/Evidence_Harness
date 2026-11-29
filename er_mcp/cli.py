@@ -30,8 +30,8 @@ def probe(settings: Settings, question: str) -> int:
         "state": {},
         "previous_results": [],
     }
-    for action in PROBES:
-        result = client.invoke(action, context)
+    for step, action in enumerate(PROBES, start=1):
+        result = client.invoke(action, {**context, "step": step})
         print(
             json.dumps(
                 {

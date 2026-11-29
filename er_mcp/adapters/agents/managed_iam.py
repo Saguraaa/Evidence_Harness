@@ -49,9 +49,9 @@ class ManagedIamAgent:
         started = monotonic()
         agent_id = ACTION_AGENT[action]
         case_id = str(context["task"]["case_id"]).removeprefix("ER-")
-        session_id = f"ER-{case_id}-{agent_id[-2:]}"
+        step = context.get("step")
         meta: dict[str, Any] = {
-            "session_id": session_id,
+            "session_id": None,
             "request_id": None,
             "final_mode": None,
             "tools": [],
@@ -60,8 +60,19 @@ class ManagedIamAgent:
         result = AgentResult(agent_id=agent_id, action=action.value, success=False, observability=meta)
         ak, sk, token = self.credentials.credentials()
         try:
-            if not re.fullmatch(r"ER-[A-Za-z0-9_-]{1,58}-\d{2}", session_id):
+            if (
+                not isinstance(step, int)
+                or isinstance(step, bool)
+                or step < 1
+                or step.bit_length() > 190
+            ):
+                raise AgentReplyError("案例步骤号不合法")
+            session_id = f"ER-{case_id}-{agent_id[-2:]}-{step}"
+            if len(session_id) > 64 or not re.fullmatch(
+                r"ER-[A-Za-z0-9_-]+-[0-9]{2}-[0-9]+", session_id
+            ):
                 raise AgentReplyError("案例会话 ID 不合法")
+            meta["session_id"] = session_id
             url = self.urls.get(agent_id)
             if not url:
                 raise AgentReplyError(f"未配置 {agent_id} 的 InvokeChat 地址")

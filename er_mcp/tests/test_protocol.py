@@ -60,3 +60,29 @@ def test_mcp_list_auth_session_and_legacy_shapes(tmp_path: Path) -> None:
             "status": "completed",
             "result": report,
         }
+
+
+def test_tool_exception_logs_safe_stack_but_returns_generic_error(tmp_path: Path, monkeypatch, caplog):
+    from er_mcp.application.cases import CaseService
+
+    def broken_tool(self, case_id):
+        raise RuntimeError("fixture-secret-never-expose")
+
+    monkeypatch.setattr(CaseService, "get_status", broken_tool)
+    app = create_app(
+        Settings(er_agent_mode="mock", er_mcp_store_url=f"sqlite:///{tmp_path / 'cases.db'}")
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/mcp",
+            headers={"Accept": "application/json, text/event-stream"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "get_case_status", "arguments": {"case_id": "none"}},
+            },
+        )
+    assert response.json()["result"]["content"] == [{"type": "text", "text": "Tool execution failed"}]
+    assert "RuntimeError" in caplog.text and "in broken_tool" in caplog.text
+    assert "fixture-secret-never-expose" not in caplog.text + response.text

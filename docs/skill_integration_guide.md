@@ -225,6 +225,12 @@ skills/evidenceroute/
 
 ---
 
+## Skill 包实现待办（§6.1 前不实现）
+
+- [ ] `er_case.py` 首行输出 `case_id` 与 `mcp_session_id`；`wait/status/result --mcp-session` 复用该 ID。Harness 从 bash 结果首行读取该值，拉案例时发送 `Mcp-Session-Id`。目标是复用平台微虚拟机；实际行为待验证。
+- [ ] MCP 将超过 60 秒未被认领的 `queued` 案例标为 `interrupted`。
+- [ ] §6.4 实测平台是否接受客户端指定的 `Mcp-Session-Id`，以及 `start_case` 后不轮询 5 分钟时后台是否继续执行。实测结果分别入联调记录。
+
 ## 8. 必须停下来问用户的情况
 
 - 运行时创建表单里，入站认证没有「API Key」选项，或者选了之后和本文描述的请求头不一样。

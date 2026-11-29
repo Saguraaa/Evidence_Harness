@@ -92,12 +92,15 @@ class SqlCaseStore:
     def save_result(
         self, case_id: str, owner: str, report: dict[str, Any], *, now: float, status: str = "completed"
     ) -> bool:
+        finished = {"status": status, "stop_reason": report.get("stop_reason")}
+        if status == "failed" and "error" in report:
+            finished["error"] = report["error"]
         return self._change(
             case_id,
             self._lease(owner, now),
             {"status": status, "result": report, "lease_owner": None, "lease_expires_at": None},
             now,
-            ("case.finished", {"status": status, "stop_reason": report.get("stop_reason")}),
+            ("case.finished", finished),
         )
 
     def expire_stale(self, *, now: float) -> int:

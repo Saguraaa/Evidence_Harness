@@ -286,6 +286,7 @@ class EviRouteOrchestrator:
         previous_results: list[dict[str, Any]],
     ) -> AgentResult:
         context = {
+            "step": step,
             "task": task.to_dict(),
             "claims": [asdict(x) for x in ledger.claims.values()],
             "ledger": ledger.to_dict(),

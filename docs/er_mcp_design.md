@@ -114,6 +114,7 @@ Evidence_Harness/
   - 用 `ThreadPoolExecutor(CASE_WORKERS)` 执行调度器，并给它注入 `StoreObserver`，把观察者回调写成事件。
   - 执行期间每 10 秒续一次租约，租约有效期 30 秒。
   - 任何请求处理时发现有租约过期的 running 案例，就把它标成 `interrupted`。**不自动接管重跑**。
+- **轮询与异常**：`CaseService._wait` 每 0.5 秒查一次并尊重剩余超时；同一服务实例的 `expire_stale` 调用用单调时钟和锁节流，起始间隔至少 5 秒。工具和 worker 异常在服务端 stderr 日志中记异常类型和栈位置，不输出原始异常文本或局部变量。worker 失败时 `result.error` 和 `case.finished.data.error` 记录同一通用错误。
 - **事件类型**：`case.queued / case.started / step.started / step.finished / state.snapshot / case.finished`。统一结构为 `{seq, case_id, revision, type, ts_ms, data}`。
   - `step.started` 要带上行动作、Agent 和账本快照的摘要；
   - `step.finished` 要带耗时、成功与否、错误信息，以及子 Agent 的 `session_id` 和 `request_id`，方便到控制台日志里对照。
@@ -122,7 +123,7 @@ Evidence_Harness/
 - **`ManagedIamAgent`**（`AgentPort` 的 IAM 实现）：
   - 地址：每个子 Agent 一个完整的 InvokeChat 地址，配置项为 `AGENT02_CHAT_URL`～`AGENT07_CHAT_URL`，格式是 `.../runtimes/<名称>/invocations/v1/chat/completions`。动作和 Agent 的对应关系沿用 `prompts.ACTION_AGENT`。
   - 请求体：`query` 是动作指令加任务上下文，拼法照搬 MAS 原来的 prompt 构造。
-  - 请求头：会话 ID 用 `X-Hw-Agentarts-Session-Id = "ER-" + case_id 去掉前缀 + "-" + agent编号`，长度不超过 64，同一个案例里同一个 Agent 共用这个会话；`X-Hw-Agentgateway-User-Id` 来自配置。请求用 `agentarts_client` 的 V11 签名，凭据来自 `CredentialProvider`，签名时带 `X-Sdk-Content-Sha256: UNSIGNED-PAYLOAD`。
+  - 请求头：会话 ID 用 `X-Hw-Agentarts-Session-Id = "ER-" + case_id 去掉前缀 + "-" + agent编号 + "-" + step`，正则校验且长度不超过 64。`step` 是编排已有的步骤号，由 context 传入；CLI 探针用顺序编号。同一案例中同一 Agent 的不同步骤用独立会话，不累积历史；`X-Hw-Agentgateway-User-Id` 来自配置。请求用 `agentarts_client` 的 V11 签名，凭据来自 `CredentialProvider`，签名时带 `X-Sdk-Content-Sha256: UNSIGNED-PAYLOAD`。
   - 响应：用 `agentarts_client.invoke_chat` 读官方 SSE。回答取 delta 累积的全文（规则和 Harness 一样）；遇到 `chat.final` 结束；`chat.error`、`chat.ask_user_question` 都当作失败，`AgentResult.error` 里写明事件类型和 error 字段。
   - 子 Agent 自己的工具调用（`chat.tool_call` / `chat.tool_result`）**汇总进 `AgentResult` 的扩展字段**，再由 `step.finished` 事件带出去，供以后在调用树里显示子 Agent 内部的步骤。
   - 结构化 JSON 用 `prompts` 里的原抽取函数来解析。
@@ -236,6 +237,14 @@ Evidence_Harness/
 - HTTP 401/403：检查签名、区域、AK/SK，以及签名时是否带了 `UNSIGNED-PAYLOAD`。
 - 子 Agent 返回的内容解析不出 JSON：把脱敏后的原始回答记下来，交给用户判断是子 Agent 的提示词问题还是解析问题。**不要擅自改子 Agent 的配置**，也不要放宽解析规则来凑数。
 - 子 Agent 发起追问：记录下来，交给用户。
+
+**6.4 补充实测（待云端批准）**：
+- 使用客户端指定的 `Mcp-Session-Id` 发送初始化及后续请求，记录状态、响应会话头以及复用该 ID 后案例能否查回；不预设平台接受该 ID 或保证亲和性。
+- 用 `start_case` 启动一个可观察的案例，拿到 `case_id` 后整整 5 分钟不发送轮询，再用同一 MCP 会话查状态和事件时间戳，确认后台是否继续执行；记录终态或中断原因。
+
+**Skill 包阶段待办（本次不实现）**：
+- `er_case.py` 第一行同时输出 `case_id` 和 `mcp_session_id`；`wait/status/result` 支持 `--mcp-session`，将该 ID 作为 `Mcp-Session-Id` 发送。Harness 从 bash 工具结果第一行读取并保存该 ID，拉取该案例时复用该请求头，以利用平台微虚拟机亲和性（是否支持由 §6.4 实测）。此 ID 与子 Agent InvokeChat 会话 ID 无关。
+- 超过 60 秒仍未被认领的 `queued` 案例标记为 `interrupted`，并测试与 worker 认领之间的竞态。
 
 **6.4 凭据问题**：云端运行时需要能签名的凭据。先查运行时有没有委托或临时凭证的机制（文档里提到 `agentIdentity::getResourceSts`）：
 - 有，而且第一批来得及实现：用 `AgencyStsProvider`；
