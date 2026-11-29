@@ -45,7 +45,6 @@ def final(
 ) -> Event:
     return {
         "event_type": "chat.final",
-        "is_complete": True,
         "final_mode": final_mode,
         "session_id": session_id,
         "content": content[:DELTA_MAX],
@@ -60,6 +59,16 @@ def final_marker(session_id: str, request_id: str) -> Event:
         "request_id": request_id,
         "is_complete": True,
     }
+
+
+def closing_frames(
+    session_id: str, request_id: str, content: str = "", final_mode: FinalMode = "patch_segment"
+) -> list[Event]:
+    return [
+        final(session_id, request_id, content, final_mode),
+        usage_summary(session_id, request_id, "model-x", 10, 5),
+        final_marker(session_id, request_id),
+    ]
 
 
 def error(session_id: str, request_id: str, message: str) -> Event:

@@ -180,6 +180,7 @@ def create_app(settings: Settings) -> FastAPI:
                 answer = "你好，我可以帮你评估论文适用性、复现优先级、技术论断和论文冲突。"
                 yield emit(official.delta(session, request_id, answer))
                 yield emit(official.final(session, request_id))
+                yield emit(official.usage_summary(session, request_id, MODEL, 10, 5))
                 yield emit(official.final_marker(session, request_id))
                 yield emit(official.processing_status(session, request_id, False, True))
                 return
@@ -244,8 +245,8 @@ def create_app(settings: Settings) -> FastAPI:
             for at in range(0, len(answer), official.DELTA_MAX):
                 yield emit(official.delta(session, request_id, answer[at : at + official.DELTA_MAX]))
             yield emit(official.final(session, request_id))
-            yield emit(official.final_marker(session, request_id))
             yield emit(official.usage_summary(session, request_id, MODEL, 420, 260))
+            yield emit(official.final_marker(session, request_id))
             yield emit(official.context_usage(session, request_id, 680))
             yield emit(official.processing_status(session, request_id, False, True))
             sessions[session] = (monotonic(), history)

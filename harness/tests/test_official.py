@@ -85,7 +85,7 @@ def test_official_frames_become_tool_and_model_spans(tmp_path: Path) -> None:
                 official.tool_result(S, R, "get_evidence_detail", "t1", '{"title":"x"}'),
                 official.usage_metadata(S, R, "model-x", 1200, 10, 5),
                 official.delta(S, R, "答案"),
-                official.final(S, R, "答案", "append"),
+                *official.closing_frames(S, R),
             ]
         )
         c, cv, run_id = await play(agent, tmp_path)
@@ -125,7 +125,7 @@ def test_tool_event_without_tool_call_id_is_an_error_event(tmp_path: Path) -> No
             [
                 official.tool_call(S, R, "read_file", "t1", {}),
                 orphan,
-                official.final(S, R, "完成", "append"),
+                *official.closing_frames(S, R, "完成", "append"),
             ]
         )
         c, cv, run_id = await play(agent, tmp_path)
@@ -160,7 +160,7 @@ def test_concurrent_same_name_tool_calls_stay_separate(tmp_path: Path) -> None:
                 official.tool_call(S, R, "read_file", "b", {"path": "2"}),
                 official.tool_result(S, R, "read_file", "b", "second"),
                 official.tool_result(S, R, "read_file", "a", "first"),
-                official.final(S, R, "完成", "append"),
+                *official.closing_frames(S, R, "完成", "append"),
             ]
         )
         c, cv, run_id = await play(agent, tmp_path)
@@ -181,7 +181,10 @@ def test_truncated_final_keeps_full_delta_text(tmp_path: Path) -> None:
         full = "长" * 3000
         parts = [full[:2048], full[2048:]]
         agent = Script(
-            [*(official.delta(S, R, p) for p in parts), official.final(S, R, full, "patch_segment")]
+            [
+                *(official.delta(S, R, p) for p in parts),
+                *official.closing_frames(S, R, full, "patch_segment"),
+            ]
         )
         c, _, run_id = await play(agent, tmp_path)
         (row,) = await c.repo.query(
@@ -196,16 +199,16 @@ def test_truncated_final_keeps_full_delta_text(tmp_path: Path) -> None:
     ("deltas", "mode", "content", "expected"),
     [
         ([], "append", "只有 final", "只有 final"),
-        (["流式正文"], "append", "短", "流式正文"),
+        (["流式正文"], "append", "短", "流式正文短"),
         (["流式"], "replace_turn", "替换后的更长正文", "替换后的更长正文"),
-        (["流式正文较长"], "replace_turn", "短", "流式正文较长"),
+        (["流式正文较长"], "replace_turn", "短", "短"),
     ],
 )
 def test_final_answer_rule(
     tmp_path: Path, deltas: list[str], mode: official.FinalMode, content: str, expected: str
 ) -> None:
     async def test() -> None:
-        events = [official.delta(S, R, d) for d in deltas] + [official.final(S, R, content, mode)]
+        events = [official.delta(S, R, d) for d in deltas] + official.closing_frames(S, R, content, mode)
         c, _, run_id = await play(Script(events), tmp_path)
         (row,) = await c.repo.query(
             "SELECT content FROM messages WHERE run_id=? AND role='assistant'", (run_id,)
@@ -218,7 +221,9 @@ def test_final_answer_rule(
 def test_unknown_and_secondary_events_do_not_crash(tmp_path: Path) -> None:
     async def test() -> None:
         unknown = {"event_type": "chat.brand_new", "session_id": S, "request_id": R}
-        agent = Script([*official.all_events(S, R)[3:], unknown, official.final(S, R, "完成", "append")])
+        agent = Script(
+            [*official.all_events(S, R)[3:], unknown, *official.closing_frames(S, R, "完成", "append")]
+        )
         # ask/paused/error would pause or abort the run; every other official event must be absorbed.
         agent.turns[0] = [
             e
@@ -252,7 +257,7 @@ def test_resume_body_and_source_check(tmp_path: Path) -> None:
                 official.ask_user_question(S, R, [question], "permission_interrupt"),
                 official.invocation_paused(S, R),
             ],
-            [official.final(S, R, "继续完成", "append")],
+            official.closing_frames(S, R, "继续完成", "append"),
         )
         c, cv = await container(agent, tmp_path)
         run_id = (await c.runs.start(cv, "question"))["run_id"]
@@ -483,8 +488,7 @@ def test_delta_builder_never_exceeds_the_documented_limit() -> None:
 
 def test_live_final_marker_preserves_answer(tmp_path: Path) -> None:
     async def test() -> None:
-        marker = official.final_marker(S, R)
-        agent = Script([official.delta(S, R, "hello"), official.final(S, R), marker])
+        agent = Script([official.delta(S, R, "hello"), *official.closing_frames(S, R)])
         c, _, run_id = await play(agent, tmp_path)
         assert (await c.runs.row(run_id))["status"] == "completed"
         (row,) = await c.repo.query(

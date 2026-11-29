@@ -17,13 +17,13 @@ def test_managed_official_stream(shape: str) -> None:
         official.delta(session, request, answer[:1800]),
         official.delta(session, request, answer[1800:]),
     ]
-    good = [*delta, official.final(session, request, answer), official.final_marker(session, request)]
+    good = [*delta, *official.closing_frames(session, request)]
     packets = {
         "ok": [official.tool_call(session, request, "lookup", "tool-1", {}), *good],
         "error": [official.error(session, request, "failed")],
         "ask": [official.ask_user_question(session, request, [])],
         "truncated": [official.final(session, request, answer)],
-        "missing": [official.delta(session, request, "{}"), official.final(session, request)],
+        "missing": [official.delta(session, request, "{}"), *official.closing_frames(session, request)],
         "timeout": [],
     }
     requests: list[httpx.Request] = []
@@ -65,7 +65,7 @@ def test_managed_official_stream(shape: str) -> None:
         expected = {
             "error": "chat.error",
             "ask": "chat.ask_user_question",
-            "truncated": "JSON",
+            "truncated": "结束标记",
             "missing": "claims",
             "timeout": "超时",
         }

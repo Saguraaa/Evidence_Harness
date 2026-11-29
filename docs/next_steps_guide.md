@@ -135,6 +135,9 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | er_mcp 批次 4：本地 ARM64 镜像（11/29） | `er-mcp:arm64-local` 已构建并确认为 `linux/arm64`，镜像清单摘要 `sha256:0e7b520b12bce6de13a4f72916298ffd6e34dca42afd9ca8e8974538fc4f2f4f`。禁用外网的 mock 容器通过 `/health`、MCP `initialize`、八个工具清单、未知案例 `found:false` 和 mock 案例结果拉取。pytest 49 项、Ruff、mypy 通过；MAS 哈希与联调前一致。 | 符合本地镜像验证标准 | 未推送、未部署、未发真实请求；批次提交后再完成 §6.0 全量验收。 |
 | er_mcp §6.0：全量本地验收（11/29） | 批次 4 提交 `3858f19` 后复验：pytest 49 项通过（含五组 MAS 领域一致性及事件测试），Ruff lint/格式、mypy 通过；Fake E2E 通过（四个模拟案例、并发、隐藏/并行工具、权限、会话轮转、追问恢复、回放和重启恢复）；前端 Prettier、Vitest 72 项和生产构建通过。原 MAS 哈希与联调前基线一致。 | §6.0 通过 | 仅本机 mock；§6.1 首次真实请求须另行批准，Agent02 检索来源仍待实测。 |
 | er_mcp §6.0：§6.1 前三处修复后复验（11/29） | pytest 53 项（含五组 MAS 一致性、独立会话、隐藏异常原文及轮询节流测试），Ruff lint/格式、mypy、Fake E2E、Prettier、Vitest 72 项及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 通过 | 未发真实请求。 |
+| er_mcp §6.1：真实调用前检查 | 用户确认 Agent02 未关联知识库，本轮只验调用链路，检索来源不计通过。离线检查发现本机未配置 ER_USER_ID 及 AGENT02_CHAT_URL～AGENT07_CHAT_URL。 | 配置未齐，未发送真实请求 | 等用户补齐本机配置后，从 Agent02 开始，首个失败即停。 |
+| er_mcp §6.1：Agent02 首次真实 IAM 调用（11/29） | `SEARCH_SUPPORT`：HTTP 200，42.219 秒；未取得可识别的正文 `chat.final`（`final_mode` 未记录），未观察到 `chat.tool_call`，未通过 JSON 字段验证。此次只保留脱敏结构摘要，未区分 final 缺失或格式不符。 | 未通过，已按首个失败即停 | Agent03～07 未发送；未重试。Agent02 无绑定知识库，检索来源不计通过。先核对 Agent02 运行日志或另行批准一次仅采集帧结构的诊断。 |
+| er_mcp §6.1：Agent02 单次形状诊断 | 经批准只发 1 次 `SEARCH_SUPPORT`：HTTP 200，8.375 秒，13 帧均有 `event:` 行。第 11 帧是正文 `chat.final`，`content` 为空字符串、`final_mode=patch_segment`、缺少 `is_complete`；第 13 帧是 `is_complete:true` 且不带正文和 `final_mode` 的结束标记。无追问、暂停、错误、interrupt、超时或传输异常。会话标识 13/13 匹配；12/13 帧的 request_id 与响应头一致，例外为 `context.usage`。 | 与当前生产解析及 fixture 对正文 final 必须有 `is_complete:true` 的假定不一致；不是无 final、仅结束标记或传输截断。 | 完整脱敏形状见 `.local/live/agent02-diagnostic-shapes.json`。未核验 JSON 正文；未改 Agent02、未调用 Agent03～07。停在形状结论，后续按单一格式同步生产、官方 fixture 和 Fake。 |
 | §6.4：平台是否接受客户端指定的 Mcp-Session-Id | 待实测 | | |
 | §6.4：启动后不轮询 5 分钟，后台是否继续执行 | 待实测 | | |
 | MCP 运行时 API Key 认证的请求头 | | | |
@@ -158,3 +161,18 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | 会话过期的实际报错 | | | |
 | 控制台日志中的关联标识 | | | |
 | 并发上限 / 限流 | | | |
+### §6.1 回答帧对比（Agent02 沿用上一轮，其他各调用一次）
+
+共六次新增请求，顺序 Agent03→04→05→06→07→01，无重试；七份形状记录只含结构，位于 `.local/live/agent01-diagnostic-shapes.json` 至 `agent07-diagnostic-shapes.json`。各样本均 HTTP 200、SSE 正常结束。正文帧均为 `chat.final`、`content` 为空字符串、`final_mode=patch_segment`、无 `is_complete`；独立结束标记均为 `chat.final`、`is_complete:true`、无 `content/final_mode`。两帧之间均有 `chat.usage_summary`。表中帧号包含探针记录的非数据块。
+
+| Agent / 动作 | 耗时 / 帧数 | 正文帧 | 结束标记 | 工具等事件（正文帧前） | 回答 JSON 与必需字段 |
+|---|---|---|---|---|---|
+| 01 / 普通对话 | 42.047 秒 / 8 | #6 | #8 | 无 | 普通文本，不要求 JSON |
+| 02 / `SEARCH_SUPPORT` | 8.375 秒 / 13 | #11 | #13 | 无 | 上一轮仅采形状，未检查 `evidence` |
+| 03 / `RUN_METHOD_AUDIT` | 58.328 秒 / 26 | #24 | #26 | 无 | JSON 对象；`findings`、`overall_risk` 齐全，类型符合 |
+| 04 / `DECOMPOSE_CLAIMS` | 48.672 秒 / 15 | #13 | #15 | 无 | JSON 对象；`claims` 齐全，类型符合 |
+| 05 / `AUDIT_DATASET` | 48.672 秒 / 20 | #18 | #20 | `chat.tool_call`、`chat.tool_update`、`chat.tool_result` 各 1 帧 | JSON 对象；`findings`、`condition_gaps` 齐全；`findings` 实际为对象，合同要求数组 |
+| 06 / `RESOLVE_CONFLICT` | 45.594 秒 / 20 | #18 | #20 | `chat.tool_call`、`chat.tool_update`、`chat.tool_result` 各 1 帧 | JSON 对象；`conflicts` 齐全，类型符合 |
+| 07 / `FINAL_SYNTHESIS` | 46.734 秒 / 13 | #11 | #13 | 无 | JSON 对象；`decision`、`summary`、`recommendations`、`limitations`、`unresolved_questions`、`evidence_ids_used` 齐全，类型符合 |
+
+未观察到追问、暂停、中断或 `chat.error`。所有事件数据帧均有 `event:` 行且 `session_id` 与请求一致；带 `request_id` 的数据帧中，仅 `context.usage` 与响应请求 ID 不同。Agent03 的 #14 是无 `event:`、无 `data:` 的块，不计为业务事件。Agent03～07 的 JSON 均从拼接后的 `chat.delta` 取得；这里只诊断 JSON 形状，不代表生产 §6.1 已通过。所有实测仅覆盖 `patch_segment`，未观察到 `append` 或 `replace_turn`。Agent05 的动作输出类型差异与双帧组装是两个问题，均不擅自放宽。采集结束时未修改代码或平台配置；后续本地改动和复验见下。

@@ -7,6 +7,7 @@ from typing import Literal
 
 from ulid import ULID
 
+from agentarts_client.turn_assembler import TurnAssembler, TurnAssemblyError
 from contracts import ErrorCode, EventType, ResumeRequest, Span, iso, now
 from harness.events.redact import redact
 from harness.ports import Agent01Client, DomainError, Repo, Row, Statement
@@ -38,7 +39,6 @@ AGENT_EVENTS = frozenset(
     }
 )
 ASK_SOURCES = ("permission_interrupt", "confirm_interrupt", "ask_user_interrupt")
-FINAL_MODES = ("patch_segment", "replace_turn", "append")
 
 
 def classify(name: str) -> EventType:
@@ -86,25 +86,15 @@ class Turn:
     associations: dict[str, tuple[Span, Span | None]] = field(default_factory=dict)
     known: dict[str, str] = field(default_factory=dict)
     packets: list[tuple[str, Row]] = field(default_factory=list)
-    deltas: str = ""
-    final: Row | None = None
+    assembler: TurnAssembler = field(default_factory=TurnAssembler)
     error: str | None = None
     agent_error: bool = False
     ask: Row | None = None
 
     def restart(self) -> None:
         self.packets.clear()
-        self.deltas, self.final, self.error, self.agent_error, self.ask = "", None, None, False, None
-
-    def answer(self) -> str:
-        # Streamed text is the answer. chat.final.content is capped at 2048, so it only wins when nothing
-        # was streamed, or when it replaces the whole turn with a longer text.
-        if self.final is None:
-            return self.deltas
-        content, mode = self.final["content"], self.final["final_mode"]
-        if not self.deltas or (mode == "replace_turn" and len(content) > len(self.deltas)):
-            return content
-        return self.deltas
+        self.assembler = TurnAssembler()
+        self.error, self.agent_error, self.ask = None, False, None
 
 
 class Runs:
@@ -343,21 +333,8 @@ class Runs:
         problem: str | None = None
         tool_id: str | None = None
         try:
-            if kind == EventType.DELTA:
-                turn.deltas += need(row, str, "content")
-            elif kind == EventType.FINAL:
-                if "content" not in row and "final_mode" not in row:
-                    # The trailing completion frame is recorded, but carries no answer update.
-                    need(row, bool, "is_complete")
-                    if turn.final is None:
-                        raise MalformedEvent("结束标记之前未收到正文 final")
-                else:
-                    content = need(row, str, "content")
-                    mode = need(row, str, "final_mode")
-                    if mode not in FINAL_MODES:
-                        raise MalformedEvent(f"final_mode 不是官方取值：{mode}")
-                    turn.final = {"content": content, "final_mode": mode}
-            elif kind == EventType.ERROR:
+            turn.assembler.feed(name, row)
+            if kind == EventType.ERROR:
                 turn.error, turn.agent_error = need(row, str, "error"), True
             elif kind == EventType.TOOL_CALL:
                 call = need(row, dict, "tool_call")
@@ -452,7 +429,7 @@ class Runs:
                     request, source, span, asyncio.get_running_loop().create_future()
                 )
                 items.append(("UPDATE runs SET status='waiting' WHERE run_id=?", (run_id,)))
-        except MalformedEvent as exc:
+        except (MalformedEvent, TurnAssemblyError) as exc:
             turn.error, turn.agent_error = f"{name} {exc}", False
             data["error"] = turn.error
             await self.repo.emit(event(run, kind, data, "agent01", "error"), *items)
@@ -515,7 +492,7 @@ class Runs:
                         kind = await self.ingest(run, root, session, turn, name, raw)
                         if turn.error or (kind == EventType.PAUSED and turn.ask):
                             break
-                    if turn.error or turn.final is not None or not turn.ask:
+                    if turn.error or turn.assembler.completed or not turn.ask:
                         break
                     waiter = self.waiters[run_id]
                     reply = await waiter.future
@@ -536,13 +513,13 @@ class Runs:
                     )
                     body = reply.model_dump(exclude={"contract_version"}, exclude_none=True)
                 if not (turn.error and turn.agent_error and self.expired(turn.error) and attempt == 0):
-                    if not turn.error and turn.final is None:
-                        turn.error = "连接结束前未收到 chat.final"
+                    if not turn.error and not turn.assembler.completed:
+                        turn.error = "连接结束前未收到 chat.final 结束标记"
                     break
             if turn.error:
                 await self.finish(run, root, "error", reason=redact(turn.error))
             else:
-                await self.finish(run, root, "ok", turn.answer())
+                await self.finish(run, root, "ok", turn.assembler.answer())
             await self.cases.fetch(run)
         except asyncio.CancelledError:
             if (await self.row(run_id))["status"] in ("running", "waiting"):

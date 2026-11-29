@@ -124,7 +124,7 @@ Evidence_Harness/
   - 地址：每个子 Agent 一个完整的 InvokeChat 地址，配置项为 `AGENT02_CHAT_URL`～`AGENT07_CHAT_URL`，格式是 `.../runtimes/<名称>/invocations/v1/chat/completions`。动作和 Agent 的对应关系沿用 `prompts.ACTION_AGENT`。
   - 请求体：`query` 是动作指令加任务上下文，拼法照搬 MAS 原来的 prompt 构造。
   - 请求头：会话 ID 用 `X-Hw-Agentarts-Session-Id = "ER-" + case_id 去掉前缀 + "-" + agent编号 + "-" + step`，正则校验且长度不超过 64。`step` 是编排已有的步骤号，由 context 传入；CLI 探针用顺序编号。同一案例中同一 Agent 的不同步骤用独立会话，不累积历史；`X-Hw-Agentgateway-User-Id` 来自配置。请求用 `agentarts_client` 的 V11 签名，凭据来自 `CredentialProvider`，签名时带 `X-Sdk-Content-Sha256: UNSIGNED-PAYLOAD`。
-  - 响应：用 `agentarts_client.invoke_chat` 读官方 SSE。回答取 delta 累积的全文（规则和 Harness 一样）；遇到 `chat.final` 结束；`chat.error`、`chat.ask_user_question` 都当作失败，`AgentResult.error` 里写明事件类型和 error 字段。
+  - 响应：用 `agentarts_client.invoke_chat` 读官方 SSE。共享 `agentarts_client` 的 `TurnAssembler`：正文 `chat.final`、`chat.usage_summary`、独立 `is_complete:true` 标记；空 `patch_segment` 保留 delta，`append` 追加、`replace_turn` 替换整轮（后两种按官方 API 参考实现，未实测）；`chat.error`、`chat.ask_user_question` 都当作失败，`AgentResult.error` 里写明事件类型和 error 字段。
   - 子 Agent 自己的工具调用（`chat.tool_call` / `chat.tool_result`）**汇总进 `AgentResult` 的扩展字段**，再由 `step.finished` 事件带出去，供以后在调用树里显示子 Agent 内部的步骤。
   - 结构化 JSON 用 `prompts` 里的原抽取函数来解析。
   - 每次调用的超时是 `AGENT_TIMEOUT_S`，默认 300 秒。**不自动重试**，因为调用不幂等。

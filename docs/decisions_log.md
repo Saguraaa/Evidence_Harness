@@ -32,3 +32,5 @@
 2026-11-29：er_mcp 批次 3 本地实现案例执行、SQLite 租约和事件、MCP 工具注册及 IAM 适配器。案例执行时限由 runner 的单调时钟注入；真实适配器以调用超时和案例剩余时间的较小者取消请求，不重试。时限触发后复用账本降级报告，记为 STOP_TIME_LIMIT，不改正常路径的调度和阈值。MCP 无状态，应用层只在配置本地 Bearer 时检查；旧五工具保留返回形状。
 2026-11-29：er_mcp 批次 4 用 Dockerfile 专用允许清单隔离构建上下文；生产依赖从 uv.lock 导出并用 pip 校验哈希。容器作为非 root 用户运行；以单一 linux/arm64 镜像交付，本地构建不推送。隔离 mock 容器通过健康检查、MCP 初始化、八个工具、未知案例及完整 mock 案例结果拉取。Runbook 和 Skill 阶段 A 改用新版镜像，云端 ER_MCP_API_KEY 留空；阶段 B 的 Harness 认证改造不归入本批。
 2026-11-29：§6.1 前用真实编排步骤号隔离子 Agent 会话；异常日志仅保留异常类型和调用栈位置，失败结果及事件只存通用错误；案例轮询改为 0.5 秒，租约清理按服务实例每 5 秒最多一次。Skill 会话复用、queued 超时和 §6.4 两项云端实测延后，见设计和 Skill 待办。
+2026-11-29：Agent02 单次真实形状诊断证实正文 patch_segment final 不含 is_complete，随后只在独立完成标记带 is_complete:true。当前代码和 fixture 在正文帧要求该字段，导致 Agent02 未进入 JSON 校验。先保存形状并停止；后续修复应严格区分正文与结束标记，生产、fixture 和 Fake 同步，不加兼容回退。
+2026-11-29：七个 Agent 实测一致：正文 `patch_segment` final 不带 `is_complete`，随后 `chat.usage_summary`，最后是独立 `is_complete:true`。两条调用链共享 TurnAssembler，拒绝混合完成帧及缺失结束标记；fixture、Fake 和七份脱敏帧序列回归同步。空 patch 保留 delta；`append` 追加、`replace_turn` 替换整轮，按《AgentArts API参考》InvokeChat 的 final_mode 定义实现，两种模式未实测。本条替代 11-26 的旧长度启发规则。

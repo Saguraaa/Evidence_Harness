@@ -8,14 +8,13 @@ import httpx
 
 from agentarts_client.invoke_chat import InvokeChatClient
 from agentarts_client.signing import V11Signer
+from agentarts_client.turn_assembler import TurnAssembler, TurnAssemblyError
 from contracts import EventType
 from contracts.errors import DomainError
 from er_mcp.domain.models import Action, AgentResult
 from er_mcp.ports import CredentialProvider
 
 from .prompts import ACTION_AGENT, EXPECTED_FIELDS, build_prompt, find_json_object
-
-FINAL_MODES = {"patch_segment", "replace_turn", "append"}
 
 
 class AgentReplyError(ValueError):
@@ -108,7 +107,7 @@ class ManagedIamAgent:
             result.error = "子 Agent 请求超时"
         except httpx.HTTPError as exc:
             result.error = f"子 Agent 网络错误：{type(exc).__name__}"
-        except (DomainError, AgentReplyError) as exc:
+        except (DomainError, AgentReplyError, TurnAssemblyError) as exc:
             message = str(exc).replace("Agent01", agent_id)
             for secret in (ak, sk, token):
                 if secret:
@@ -121,18 +120,21 @@ class ManagedIamAgent:
     async def _answer(
         self, client: InvokeChatClient, session: str, prompt: str, meta: dict[str, Any]
     ) -> str:
-        chunks: list[str] = []
-        final: tuple[str, str] | None = None
+        turn = TurnAssembler()
         async with aclosing(client.stream(session, self.user_id, {"query": prompt})) as stream:
             async for name, row in stream:
                 request_id = row.get("request_id")
                 if isinstance(request_id, str):
                     meta["request_id"] = request_id
-                if name == EventType.DELTA:
-                    if not isinstance(row.get("content"), str):
-                        raise AgentReplyError("chat.delta 缺少 content")
-                    chunks.append(row["content"])
-                elif name == EventType.ERROR or name == EventType.ASK:
+                turn.feed(name, row)
+                if turn.final_mode is not None:
+                    meta["final_mode"] = turn.final_mode
+                if name in (
+                    EventType.ERROR,
+                    EventType.ASK,
+                    EventType.PAUSED,
+                    EventType.INTERRUPT_RESULT,
+                ):
                     error = row.get("error")
                     raise AgentReplyError(f"{name}: {error}" if isinstance(error, str) else str(name))
                 elif name == EventType.TOOL_CALL or name == EventType.TOOL_RESULT:
@@ -151,23 +153,4 @@ class ManagedIamAgent:
                                 if isinstance(value, str)
                             }
                         )
-                elif name == EventType.FINAL:
-                    if "content" not in row and "final_mode" not in row:
-                        if row.get("is_complete") is not True or final is None:
-                            raise AgentReplyError("chat.final 完成标记之前未收到正文 final")
-                        break
-                    text, mode = row.get("content"), row.get("final_mode")
-                    if (
-                        row.get("is_complete") is not True
-                        or not isinstance(text, str)
-                        or not isinstance(mode, str)
-                        or mode not in FINAL_MODES
-                    ):
-                        raise AgentReplyError("chat.final 缺少合法的 content 或 final_mode")
-                    final = (text, mode)
-                    meta["final_mode"] = mode
-        if final is None:
-            raise AgentReplyError("流结束前未收到 chat.final")
-        text, mode = final
-        deltas = "".join(chunks)
-        return text if not deltas or (mode == "replace_turn" and len(text) > len(deltas)) else deltas
+        return turn.answer()

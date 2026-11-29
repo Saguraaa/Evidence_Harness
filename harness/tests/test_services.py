@@ -43,7 +43,8 @@ class Hello:
     async def stream(
         self, session: str, user: str, body: dict[str, Any]
     ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-        yield "chat.final", official.final(session, "req-test", "hello", "append")
+        for row in official.closing_frames(session, "req-test", "hello", "append"):
+            yield official.name_of(row), row
 
 
 def test_retry_and_replay(tmp_path: Path) -> None:
