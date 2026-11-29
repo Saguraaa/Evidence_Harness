@@ -1,30 +1,53 @@
-# AgentArts 联调 Runbook（待前端审查通过后执行）
+# AgentArts 联调 Runbook：部署 er_mcp
 
-## 验证本地
+以 [er_mcp 设计指引](er_mcp_design.md) §6 的验证顺序为准。先完成本地测试（§6.0）和逐段验证（§6.1～6.3），再进入云端部署（§6.4）。下文的本地 mock 冒烟不需要真实凭据，也不代替 §6.1～6.3。
 
-`uv sync --python 3.11`，`npm --prefix web ci`，`./scripts/dev.ps1 -Seed`。不设置云端凭据。先审查普通会话、三类分析视图、证据卡片定位、性能页，以及切换和重新打开网页时的回放。
+## 构建 Linux ARM64 镜像（本地，不推送）
 
-## 部署原 MCP（不编辑 MAS）
+在 Evidence_Harness 仓库根目录，用 PowerShell 执行：
 
-1. 在本仓库的 `.local/mas-build` 中准备构建上下文。把 MAS 的源码和运行所需 `schemas/core/adapters/agents/configs/storage` 以及 `service.py`、`mcp_server.py`、`requirements.txt` 原样复制到 `mas/`；不要复制 `.env`、`.venv`、`data/`、运行输出或缓存。把 `deploy/mas_mcp/Dockerfile` 复制到构建上下文根部。
-2. 从该上下文执行 `docker buildx build --platform linux/arm64 -t <已有镜像仓库>/evidenceroute-mas:<版本> --push .`。通过现有资源创建/更新托管 MCP 运行时，配置 8000 端口和 `/mcp` POST。若需要新增付费资源，先停下确认。
-3. 运行时的设置对照 MAS `.env.example`：`EVIDENCEROUTE_MODE=agentarts`、`EVIDENCEROUTE_DB`、`EVIDENCEROUTE_MAX_AGENT_CALLS`、`EVIDENCEROUTE_MAX_ROUNDS`、`AGENTARTS_API_BASE_URL`、`AGENTARTS_API_KEY`、`AGENTARTS_TIMEOUT`、`AGENTARTS_INVOKE_MODE`、`AGENTARTS_AGENT02_RUNTIME` 至 `AGENTARTS_AGENT07_RUNTIME`、`MCP_API_KEY`。凭据只填云端密钥配置或本机 `.env`，不入源码。
-4. 在 `managed-er-orchestrator` 控制台挂载 MCP，保留现有子 Agent 配置。粘贴 `agent01_prompt_addendum.md`，不改 Agent02–07。
+```powershell
+New-Item -ItemType Directory -Force .local/er-mcp-build | Out-Null
+uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file .local/er-mcp-build/requirements.txt
+if ($LASTEXITCODE -ne 0) { throw '锁文件导出失败，停止构建' }
+docker buildx build --platform linux/arm64 --provenance=false --load -f deploy/er_mcp/Dockerfile -t er-mcp:arm64-local .
+if ($LASTEXITCODE -ne 0) { throw '镜像构建失败' }
+docker image inspect er-mcp:arm64-local --format '{{.Os}}/{{.Architecture}}'
+```
 
-## 调用验证（只有用户批准之后）
+输出须为 `linux/arm64`。Dockerfile 专用忽略文件只放行锁文件导出的依赖清单和运行所需的三个代码目录（`er_mcp`、`agentarts_client`、`contracts`），不传送 `.env`、联调数据、测试缓存或原 MAS。pip 安装时校验导出依赖的哈希。
 
-- 将 `.env.example` 复制到 `.env`，填写 `HARNESS_MODE=live`、`RESEARCHER_ID`、AK/SK、`AGENT01_CHAT_URL`（完整 `/runtimes/managed-er-orchestrator/invocations/v1/chat/completions`）、`MAS_MCP_URL`（完整 `/mcp`）、`MAS_MCP_API_KEY` 和 `MAS_MCP_GATEWAY_AUTH`。
-- `uv run python -m scripts.smoke_agent01 --live`：两轮同一会话。未显式开启 live 或缺凭据时不发送请求。
-- 构建前端后运行 `uv run uvicorn harness.app:app --host 127.0.0.1 --port 8766 --timeout-graceful-shutdown 3`；用真实科研案例检查 `case_id`、执行轨迹、阶梯点和图谱。侧栏切换对话、关网页重开、重启后核对回放。不要混用 demo 与正式数据目录。
-- 联调前后比较 MAS 全部文件清单与 SHA-256；本地 mock 的 `EVIDENCEROUTE_DB` 与缓存始终留在 MAS 目录之外。
+本地冒烟仅用 `ER_AGENT_MODE=mock` 启动容器，不加载 `.env`、不挂载宿主机数据。确认 `GET /health`；用同时含 `application/json` 和 `text/event-stream` 的 `Accept` 请求头对 `POST /mcp` 依次调用 `initialize`、`tools/list`（八个工具）、`tools/call` → `get_case_status`（不存在的 `case_id` 应返回 `found:false`）。本地通过不等于公网网关或 IAM 已验证。
 
-## 待联调核实
+## 推送与托管（§6.4，逐项取得用户同意）
 
-1. Harness 与 Agent01 的 MCP 会话是否落到同一个实例。一直 `found:false` 时确认平台单实例，或经批准使用已有 SFS Turbo，共用 `EVIDENCEROUTE_DB`。
-2. 同步 MCP 工具超时上限；必要时调低 `EVIDENCEROUTE_MAX_AGENT_CALLS`。
-3. 外部入站 URL、`MAS_MCP_GATEWAY_AUTH=none|iam`、`X-API-Key` 和 `Mcp-Session-Id` 的透传。
-4. 控制台 Agent01 的会话空闲超时配置到 60 分钟以上，并同步调整 Harness 阈值。
-5. 旧会话实际错误或静默重建表现；据此校准 `SESSION_EXPIRED_PATTERNS`。
-6. `chat.tool_call`、`chat.tool_result` 是否覆盖托管 MCP，工具名前缀，追问事件和 resume 的 status/source/answers 形状。Fake 只验证本地实现，不代表云端形状已核对。
-7. 在控制台「日志」人工核对 session_id、request_id、user_id；Harness 不查询 Trace API。
-8. 账号并发上限，参见 MAS 联调清单 F。
+1. 沿用已有的西南-贵阳一 SWR 组织 `llz-evidence`，给已验证的本地镜像打新版本标签。用户自行登录 SWR；获准后才上传。不要覆盖旧 MAS 镜像，也不要未经批准删除它。
+
+   ```powershell
+   $image = 'swr.cn-southwest-2.myhuaweicloud.com/llz-evidence/er-mcp:<版本>-arm64'
+   docker tag er-mcp:arm64-local $image
+   # 仅在用户明确同意推送后执行：
+   docker push $image
+   ```
+
+   将 `<版本>` 替换成实际标签，记录推送返回的摘要。
+2. 按 [Skill 接入指引](skill_integration_guide.md) 阶段 A，在「智能体运行时」选择 MCP Server，选择上述镜像，端口 `8000`，路径 `/mcp`，入站认证选 **API Key**。创建或更新运行时前再次确认；遇到新建付费资源、修改网络或新增授权，先停下来问用户。Managed Agent 不直接挂载 MCP。
+3. 运行时配置如下。**入站 API Key 和出站 IAM 凭据不是同一份凭据**。由用户在控制台填写，凭据不能进入镜像、日志或 Git。签名凭据方案须先按设计 §6.4 核实委托机制，再由用户决定。
+
+   | 配置 | 填写原则 |
+   |---|---|
+   | `ER_AGENT_MODE` | `managed_iam` |
+   | `AGENT02_CHAT_URL`～`AGENT07_CHAT_URL` | 各 Managed Agent 的完整官方 InvokeChat 地址 |
+   | `HUAWEICLOUD_SDK_AK`、`HUAWEICLOUD_SDK_SK`、`HUAWEICLOUD_SECURITY_TOKEN` | 按批准的最小权限方案填写，仅使用临时凭据时填 token |
+   | `AGENTARTS_REGION`、`ER_USER_ID` | `cn-southwest-2`；填经过确认的用户标识 |
+   | `ER_MAX_AGENT_CALLS`、`ER_MAX_ROUNDS`、`ER_CASE_MAX_S`、`AGENT_TIMEOUT_S` | 初次联调默认 `10`、`8`、`1200`、`300` 秒（后两项为时间） |
+   | `CASE_WORKERS`、`RUN_SYNC_MAX_S`、`WAIT_MAX_S` | 默认 `4`、`840` 秒、`50` 秒 |
+   | `ER_MCP_STORE_URL` | 初次使用 `sqlite:////tmp/er_mcp.db`；容器内数据库不跨实例共享，不能当作长期存储 |
+   | `ER_MCP_API_KEY` | **云端留空**，仅平台网关负责入站认证；本地开发可配置这个值测试应用层 Bearer |
+
+## 托管端点验收（首个真实请求前另行确认）
+
+1. 用户从运行时详情取得完整 `/mcp` 外部调用地址和平台 API Key，只填本机 `.env` 的 `MAS_MCP_URL`、`MAS_MCP_API_KEY`，不用发到聊天。联调数据另用 `HARNESS_DATA_DIR`（如 `.local/live/`）。
+2. 先从本机验证 `Authorization: Bearer`：初始化、列八个工具、查不存在的案例；不带认证头应被网关拒绝。记下 `Mcp-Session-Id` 是否返回，以及请求头透传是否可判定。未完成阶段 B 时使用临时探针，不要用旧 Harness 认证路径推断网关行为。
+3. 再按 §6.4 跑一个案例，确认结果能查到、记录总耗时和网关超时表现；查不到已创建的案例时先核对同一端点及多实例路由，不擅自换存储或增购资源。
+4. 通过后按 Skill 指引完成 Agent01 接入和 Harness 端到端验收。用户自行启动开发服务。按实测填写联调记录，结束后用 `scripts/mas_manifest.py` 对照起始快照，确认原 MAS 未变更。

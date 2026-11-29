@@ -1,4 +1,4 @@
-# Skill 接入指引：让 er-orchestrator 通过 Skill 调用原仓库 MCP
+# Skill 接入指引：让 er-orchestrator 通过 Skill 调用新版 MCP（er_mcp）
 
 2026-11-29。读者是 Codex，任务是陪同用户完成本文全部流程。能在本地做的命令和代码修改由 Codex 直接做；需要用户在控制台操作、填写凭据或做判断时，Codex 给出逐步操作说明，然后等待用户反馈。
 
@@ -17,15 +17,15 @@
 Agent01 勾选一个自建 Skill `evidenceroute`，并开启内置工具 `bash`。调用链是：
 1. Agent01 读取 `SKILL.md`；
 2. Agent01 用 `bash` 执行 Skill 里的 `scripts/er_case.py`；
-3. 脚本通过 HTTPS 发 JSON-RPC 请求，调用托管在 AgentArts 运行时上的原仓库 MCP（`/mcp`）。
+3. 脚本通过 HTTPS 发 JSON-RPC 请求，调用托管在 AgentArts 运行时上的 er_mcp（`/mcp`）。
 
 **认证：MCP 运行时选「API Key」入站认证**
 - 平台规定 API Key 认证的请求头是 `Authorization: Bearer <API Key>`（见《托管与运行智能体》4.4.2）。
 - Skill 脚本和本机 Harness 都用同一把 Key、同一种请求头去调这个 MCP，这样就不会出现「本机能调、Agent01 调不了」。
 
-**原仓库 MCP 自身的密钥（`MCP_API_KEY`）在云端运行时留空**
-- 原因：原仓库的中间件只要看到 `Authorization: Bearer …`，就只拿它去比对 `MCP_API_KEY`。如果平台网关把 Authorization 原样透传给容器，而 `MCP_API_KEY` 的值和平台 Key 不一样，请求就会被拒，返回 401。
-- 入站鉴权由平台网关负责就够了。本地 mock 照旧用 `MCP_API_KEY=dev-key`，因为原仓库中间件也接受 `Authorization: Bearer dev-key`。
+**新版 MCP 自身的密钥（`ER_MCP_API_KEY`）在云端运行时留空**
+- 入站校验由平台网关负责，避免网关透传 Bearer 头时再用另一把 Key 校验。新版 MCP 只在本地需要测试应用层认证时设置 `ER_MCP_API_KEY`。
+- 阶段 B 改造时，现有旧版 mock 若仍被使用，保持其 `MCP_API_KEY` 配置及 Bearer 校验，不把旧变量用于新版容器。
 
 **Harness 端调用 MCP 只保留一种认证格式：`Authorization: Bearer <MAS_MCP_API_KEY>`**
 - 删除 `MAS_MCP_GATEWAY_AUTH` 和 IAM 签名分支，不再发送 `X-API-Key` 头。
@@ -44,34 +44,28 @@ Agent01 勾选一个自建 Skill `evidenceroute`，并开启内置工具 `bash`�
 ## 1. 前置条件（开始前核对）
 
 - [x] 第 3.2 步（普通多轮对话）已通过：模型认证问题已修好，`smoke_agent01 --live` 两轮都收到了 `chat.final`。没通过就先回去完成。
-- [x] MAS 镜像已推送到华为云（已完成）。不用重新构建，也不用重新推送。
+- [ ] 按 er_mcp 设计 §6.0～6.3 通过本地验证，新版 ARM64 镜像已通过本地 mock 冒烟。阶段 A 开始后，另行批准才推送新版镜像；已推送的旧 MAS 镜像不再使用。
 - [x] 跑一遍 next_steps_guide 第 0 节的基线检查，全部通过。
 - [x] 用 `scripts/mas_manifest.py` 生成 MAS 哈希快照，已经有的话可以沿用。
 
 ---
 
-## 2. 阶段 A：托管原仓库 MCP（API Key 认证）
+## 2. 阶段 A：托管 er_mcp（API Key 认证）
 
-每个云端动作执行前，都要先得到用户同意。
+此阶段对应 er_mcp 设计 §6.4。推送镜像、创建或更新运行时、新开付费资源和首次真实请求，分别取得用户明确同意。旧 MAS 镜像不部署、不删除。
 
-1. 回到用户已经选好镜像的「智能体运行时」创建表单，Codex 逐项告诉用户怎么填：
-   - 部署对象：MCP Server；端口 8000；路径 `/mcp`。
-   - **入站身份认证：API Key**。创建后不能改，提交前再和用户确认一次。API Key 由 DEW 托管，会按需计费，要提醒用户。
-   - 环境变量照搬 MAS `.env.example`：`EVIDENCEROUTE_MODE=agentarts`、`AGENTARTS_API_BASE_URL`、`AGENTARTS_API_KEY`、`AGENTARTS_AGENT02_RUNTIME`～`AGENTARTS_AGENT07_RUNTIME`、`EVIDENCEROUTE_MAX_AGENT_CALLS`、`EVIDENCEROUTE_MAX_ROUNDS`、`AGENTARTS_TIMEOUT`、`AGENTARTS_INVOKE_MODE`。**`MCP_API_KEY` 不要填**（原因见第 0 节）。凭据由用户自己填，Codex 不经手。
-   - `EVIDENCEROUTE_DB`：先用容器内路径，比如 `/tmp/evidenceroute.db`。多实例的问题在阶段 E 测出来以后再处理。
-2. 用户点「立即托管」，等运行时状态变为可用。然后请用户在运行时详情页拿到两样东西，填进本机 `.env`：
-   - 外部调用地址：填 `MAS_MCP_URL`，要以 `/mcp` 结尾；
-   - API Key：填 `MAS_MCP_API_KEY`。
-3. **本机连通性验证**（这一步要在阶段 B 改完 Harness 的认证格式之后才能用 Harness 代码跑。先用 `curl` 或一个临时脚本验证，**输出里不能打印 Key**）：
+1. 按 [云端 Runbook](cloud_runbook.md) 构建、核验并推送新版镜像。在「智能体运行时」选择 MCP Server、该镜像、端口 `8000`、路径 `/mcp`，入站身份认证选 **API Key**（创建前再次确认；涉及 DEW 计费先征求同意）。
+   - 运行时配置按 Runbook 及设计 §3.6：`ER_AGENT_MODE=managed_iam`，填写 `AGENT02_CHAT_URL`～`AGENT07_CHAT_URL`、区域和用户标识；出站 IAM 凭据方案按设计 §6.4 核实并由用户决定，凭据由用户填写。
+   - **`ER_MCP_API_KEY` 留空**，由平台网关做入站校验。`ER_MCP_STORE_URL` 初次使用 `sqlite:////tmp/er_mcp.db`；多实例和持久化按实测处理。
+2. 托管可用后，用户在本机 `.env` 填写外部完整 `/mcp` 地址（`MAS_MCP_URL`）和平台 API Key（`MAS_MCP_API_KEY`）。
+3. **本机连通性验证**：阶段 B 完成前用只读取本机 `.env` 的临时探针发送 `Authorization: Bearer`，不输出 Key，不用旧 Harness 认证路径：
    - [ ] `initialize` 返回正常；
-   - [ ] `tools/list` 能列出 5 个工具；
-   - [ ] `tools/call get_case_status`，用一个不存在的 case_id，返回 `found:false`；
-   - [ ] 不带 Authorization 头的请求被平台拒绝（401 或 403）；
-   - [ ] 把以上实测结果写进联调记录，包括平台是否返回 `Mcp-Session-Id`、Authorization 头会不会透传给容器（如果能判断出来的话）。
-4. **失败时**：
-   - 带了 Key 还是返回 401：检查请求头是不是 `Authorization: Bearer <Key>`，地址是不是运行时的「外部调用地址」。
-   - 请求到了容器，但原仓库中间件返回 401：确认 `MCP_API_KEY` 确实是空的。
-   - 需要新开付费资源，或者要改网络配置：停下来，问用户。
+   - [ ] `tools/list` 列出八个工具；
+   - [ ] 查一个不存在的 `case_id`，`get_case_status` 返回 `found:false`；
+   - [ ] 不带 `Authorization` 的请求被平台拒绝（401 或 403）；
+   - [ ] 记录平台是否返回 `Mcp-Session-Id`，以及 `Authorization` 是否透传（如可判定）；
+   - [ ] 按设计 §6.4 跑一个案例，验证结果可查，记录总耗时和网关超时情况。
+4. 带 Key 仍出现 401 时，先核对完整外部地址、Bearer 请求头和容器内 `ER_MCP_API_KEY` 是否留空，区分网关与应用层拒绝。需要调整网络或增购资源时停下来问用户。
 
 ---
 
@@ -99,7 +93,7 @@ Agent01 勾选一个自建 Skill `evidenceroute`，并开启内置工具 `bash`�
      - MCP 调用只发 Bearer 头。
    - e2e：所有场景按新形状通过，并且断言 case span 挂在 bash 工具 span 下面、关联方式是 observed。
    - 前端：显示名映射的单元测试。
-5. **`docs/decisions_log.md`** 追加以下决策：改用 Skill 接入、MCP 认证统一为 Bearer、云端 `MCP_API_KEY` 留空、识别规则改为 bash + er_case.py。
+5. **`docs/decisions_log.md`** 追加以下决策：改用 Skill 接入、MCP 认证统一为 Bearer、云端 `ER_MCP_API_KEY` 留空、识别规则改为 bash + er_case.py。
 
 ---
 

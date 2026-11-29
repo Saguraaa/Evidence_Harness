@@ -71,20 +71,9 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
   - 字段和文档不一致：按硬约束第 1 条，三处一起修改。
   - 帧解析报「没有事件名」或「不是 JSON」：把原始帧经过脱敏后的样例记下来，按实测结构修改解析逻辑。
 
-### 3.3 部署原仓库 MCP（每个对云端的动作，执行前都必须得到用户同意）
+### 3.3 托管新版 er_mcp 并通过 Skill 接入（云端动作逐项先获批准）
 
-> **2026-11-29 更新：本节已被 `docs/skill_integration_guide.md` 取代。** Managed Agents 没有挂载 MCP 的入口，现在改为通过 Skill `evidenceroute` 调用 MCP；MCP 运行时用 API Key 认证，Harness 统一使用 `Authorization: Bearer`。请按那份指引的阶段 A～F 执行。下面原来的内容仅作参考，其中「挂载到 Agent01」「`MAS_MCP_GATEWAY_AUTH`」「`X-API-Key`」三处已经作废。3.4 里的「`run_eviroute_case` 工具节点」，相应改成「科研案例（bash）工具节点」。
-
-- 严格按 `docs/cloud_runbook.md`「部署原 MCP」一节执行：在 `.local/mas-build` 里准备构建上下文，只复制 MAS 的代码，然后构建 ARM64 镜像、推送、创建托管 MCP，最后挂载到 Agent01。
-- 请用户把 `docs/agent01_prompt_addendum.md` 的内容粘贴到 Agent01 的系统提示词里。Agent02～07 一律不改。
-- 请用户在控制台把 Agent01 的会话空闲超时调到 60 分钟以上，然后把 `.env` 里的 `AGENT01_IDLE_TIMEOUT_S` 改成相同的值。
-- 用户在 `.env` 里填好 `MAS_MCP_URL`、`MAS_MCP_API_KEY`、`MAS_MCP_GATEWAY_AUTH`。
-- **通过标准**：
-  - [ ] Agent01 能发现原 MCP 的 5 个工具；
-  - [ ] 从本机调用托管 MCP 的 `get_case_status`（用一个不存在的 case_id）能拿到 `found:false` 的正常响应，证明 Harness 能从外部访问这个 MCP。
-- **失败时**：
-  - 从外部访问不到托管 MCP：这一项决定 MVP 能不能出图，停下来和用户讨论。可选方案是确认网关的入站认证方式、`X-API-Key` 是否被透传，以及 `MAS_MCP_GATEWAY_AUTH=iam` 是否可行。
-  - 需要新开付费资源：停下来，请用户确认。
+> **2026-11-29 更新：本节由 [新版 MCP 设计](er_mcp_design.md) §6 和 [Skill 接入指引](skill_integration_guide.md) 阶段 A～F 取代。** Managed Agents 不直接挂载 MCP。完成 §6.0～6.3 后才按阶段 A 托管新版 er_mcp 镜像；旧版 MAS 镜像不再用于部署。Agent01 通过 Skill 的 `bash` 调用 er_mcp。阶段 B 将 Harness 认证切换为 `Authorization: Bearer`；切换前用临时探针验收，不走旧 Harness 认证路径。3.4 的「`run_eviroute_case` 工具节点」相应以「科研案例（bash）工具节点」验收。
 
 ### 3.4 验收第 2 条：真实科研案例
 - 在 Harness 页面发一个真实的科研问题，例如论文适用性场景，最好附上论文标题和任务条件。
@@ -143,6 +132,7 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | er_mcp 批次 1：共享 AgentArts 客户端（11/29） | Ruff 格式与 lint、mypy（31 个源文件）、pytest（32 项）、离线 Fake E2E、前端格式检查、Vitest（72 项）及生产构建均通过；原 MAS 哈希与联调前基线一致。 | 符合设计 §4、§5 的 Harness 回归要求 | 仅本机 mock；未发真实请求。批次 1 已提交为 `7fb7ce9`；此项不代表 §6.0 全部通过。 |
 | er_mcp 批次 2：领域一致性（11/29） | 原仓库与新版在 demo 和四个场景的决策、停止原因、动作序列、论断及证据 ID 集合完全一致；两项观察者测试通过。pytest 共 39 项；Ruff 格式和 lint、mypy 均通过；原 MAS 哈希与联调前一致。 | 符合设计 §3.2、§5.2，与 §5.3 的领域回调要求一致 | 仅本地 mock；实际事件入库和 §6.0 全量验收留待后续批次。 |
 | er_mcp 批次 3：本地服务与适配器（11/29） | pytest 49 项、Ruff、mypy 通过；模拟 SSE 覆盖签名、成功、错误、追问、截断、缺字段及超时；本机 MCP 工具、SQLite 事件/租约、案例等待和超时降级测试通过。Mock CLI 案例完成，原 MAS 哈希与联调前一致。 | 本地测试通过；未验证真实 IAM 入口 | 第 6.1 步前不发真实请求；镜像和部署文档留给批次 4。 |
+| er_mcp 批次 4：本地 ARM64 镜像（11/29） | `er-mcp:arm64-local` 已构建并确认为 `linux/arm64`，镜像清单摘要 `sha256:0e7b520b12bce6de13a4f72916298ffd6e34dca42afd9ca8e8974538fc4f2f4f`。禁用外网的 mock 容器通过 `/health`、MCP `initialize`、八个工具清单、未知案例 `found:false` 和 mock 案例结果拉取。pytest 49 项、Ruff、mypy 通过；MAS 哈希与联调前一致。 | 符合本地镜像验证标准 | 未推送、未部署、未发真实请求；批次提交后再完成 §6.0 全量验收。 |
 | MCP 运行时 API Key 认证的请求头 | | | |
 | Authorization 是否透传到容器 / 是否返回 Mcp-Session-Id | | | |
 | Skill 导入结果 / 校验报错 | | | |

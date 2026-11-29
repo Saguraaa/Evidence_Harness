@@ -1,0 +1,16 @@
+**
+!er_mcp/
+!agentarts_client/
+!contracts/
+er_mcp/tests/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.env*
+**/.local/
+**/data/
+**/*.db*
+**/*.sqlite*
+!.local/er-mcp-build/requirements.txt
