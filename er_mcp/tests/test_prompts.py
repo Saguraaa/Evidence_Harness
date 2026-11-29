@@ -48,3 +48,16 @@ def test_dataset_probe_instruction_and_strict_result_type(array_shape: bool) -> 
     assert result.success is array_shape
     if not array_shape:
         assert result.error == "缺少或类型不符的字段：findings"
+
+
+def test_find_json_object_prefers_fence_and_first_valid_object() -> None:
+    from er_mcp.adapters.agents.prompts import find_json_object
+
+    assert find_json_object('说明 {"ignore": true}\n```json\n{"claims": []}\n```\n尾注 {x}') == {
+        "claims": []
+    }
+    assert find_json_object('```\n{"claims": []}\n```') == {"claims": []}
+    assert find_json_object('{bad} {"first": 1} {"second": 2}') == {"first": 1}
+    assert find_json_object('{"claims": [],}') is None
+    assert find_json_object("{'claims': []}") is None
+    assert find_json_object('{"number": NaN}') is None

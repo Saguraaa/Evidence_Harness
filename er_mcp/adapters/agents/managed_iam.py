@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from contextlib import aclosing
 from time import monotonic
@@ -14,7 +15,7 @@ from contracts.errors import DomainError
 from er_mcp.domain.models import Action, AgentResult
 from er_mcp.ports import CredentialProvider
 
-from .prompts import ACTION_AGENT, EXPECTED_FIELDS, build_prompt, find_json_object
+from .prompts import ACTION_AGENT, EXPECTED_FIELDS, build_prompt, inspect_json_object
 
 
 class AgentReplyError(ValueError):
@@ -92,17 +93,42 @@ class ManagedIamAgent:
             )
             prompt = build_prompt(action, context)
             async with asyncio.timeout(timeout):
-                answer = await self._answer(client, session_id, prompt, meta)
-            data = find_json_object(answer)
-            if data is None:
-                raise AgentReplyError("回答不是完整的 JSON 对象")
-            for key, kind in EXPECTED_FIELDS[action].items():
-                if not isinstance(data.get(key), kind):
-                    raise AgentReplyError(f"缺少或类型不符的字段：{key}")
-            result.success = True
-            result.data = data
-            result.raw_text = answer
-            result.estimated_tokens = max(1, len(prompt) // 4 + len(answer) // 4)
+                for attempt in range(2 if context.get("remaining_agent_calls", 1) >= 2 else 1):
+                    if attempt:
+                        result.format_retry = True
+                        result.agent_calls += 1
+                        meta.update(request_id=None, final_mode=None, http_status=None)
+                    query = (
+                        "刚才的回答格式不符合要求。请按原要求重新输出完整、合法的 JSON 对象。\n\n"
+                        + prompt
+                        if attempt
+                        else prompt
+                    )
+                    answer = await self._answer(client, session_id, query, meta)
+                    result.estimated_tokens += max(1, len(query) // 4 + len(answer) // 4)
+                    data, json_error = inspect_json_object(answer)
+                    field = next(
+                        (
+                            k
+                            for k, kind in EXPECTED_FIELDS[action].items()
+                            if data is not None and not isinstance(data.get(k), kind)
+                        ),
+                        None,
+                    )
+                    if data is not None and field is None:
+                        result.success = True
+                        result.error = None
+                        result.data = data
+                        result.raw_text = answer
+                        break
+                    result.format_failures.append(
+                        _format_failure(answer, json_error, field, data, (ak, sk, token))
+                    )
+                    result.error = (
+                        f"缺少或类型不符的字段：{field}"
+                        if field is not None
+                        else "回答不是完整的 JSON 对象"
+                    )
         except (TimeoutError, httpx.TimeoutException):
             result.error = "子 Agent 请求超时"
         except httpx.HTTPError as exc:
@@ -154,3 +180,63 @@ class ManagedIamAgent:
                             }
                         )
         return turn.answer()
+
+
+_FORMAT_FAILURE_LIMIT = 20 * 1024
+
+
+def _format_failure(
+    answer: str,
+    error: json.JSONDecodeError | None,
+    field: str | None,
+    data: dict[str, Any] | None,
+    secrets: tuple[str, str, str | None],
+) -> dict[str, Any]:
+    # Redact the whole answer before sampling a snippet, including secrets crossing its edges.
+    pattern = "|".join(
+        re.escape(secret) for secret in sorted(filter(None, secrets), key=len, reverse=True)
+    )
+    position = error.pos if error is not None else 0
+    shift = 0
+    if pattern:
+        for match in re.finditer(pattern, answer):
+            if match.start() >= position:
+                break
+            shift += (
+                len("[REDACTED]") - (match.end() - match.start())
+                if match.end() <= position
+                else match.start() - position
+            )
+        safe = re.sub(pattern, "[REDACTED]", answer)
+    else:
+        safe = answer
+    start = min(max(position + shift - 40, 0), max(len(safe) - 80, 0))
+    failure: dict[str, Any] = {
+        "reason": "not_json_object" if field is None else "missing_or_wrong_field",
+        "answer": safe,
+        "answer_truncated": False,
+        "json_error": None
+        if error is None
+        else {
+            "message": error.msg,
+            "offset": error.pos,
+            "line": error.lineno,
+            "column": error.colno,
+            "nearby": safe[start : start + 80],
+        },
+    }
+    if field is not None and data is not None:
+        failure.update(
+            field=field, actual_type=type(data[field]).__name__ if field in data else "absent"
+        )
+    if len(json.dumps(failure, ensure_ascii=True)) > _FORMAT_FAILURE_LIMIT:
+        failure.update(answer="", answer_truncated=True)
+        room = _FORMAT_FAILURE_LIMIT - len(json.dumps(failure, ensure_ascii=True))
+        end = 0
+        for char in safe:
+            room -= len(json.dumps(char, ensure_ascii=True)) - 2
+            if room < 0:
+                break
+            end += 1
+        failure["answer"] = safe[:end]
+    return failure

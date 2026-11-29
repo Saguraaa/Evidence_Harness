@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any
 
 from er_mcp.domain.models import Action
@@ -79,6 +80,7 @@ def build_prompt(action: Action, context: dict[str, Any]) -> str:
         ACTION_INSTRUCTIONS[action]
         + "\n\n请严格返回JSON对象。\n任务上下文：\n"
         + json.dumps(payload, ensure_ascii=False)
+        + '\n\n只输出一个 JSON 对象，不要输出任何说明文字；字符串内的英文双引号必须转义（\\"）。'
     )
 
 
@@ -101,19 +103,39 @@ EXPECTED_FIELDS: dict[Action, dict[str, type]] = {
 }
 
 
-def find_json_object(text: str) -> dict[str, Any] | None:
-    text = text.strip()
-    try:
-        obj = json.loads(text)
-        return obj if isinstance(obj, dict) else None
-    except json.JSONDecodeError:
-        pass
-    start = text.find("{")
-    end = text.rfind("}")
-    if start >= 0 and end > start:
+_FENCE = re.compile(
+    r"^[ \t]*```(?:json)?[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$", re.MULTILINE | re.DOTALL | re.IGNORECASE
+)
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError("Non-standard JSON constant")
+
+
+def inspect_json_object(text: str) -> tuple[dict[str, Any] | None, json.JSONDecodeError | None]:
+    decoder = json.JSONDecoder(parse_constant=_reject_constant)
+    blocks = list(_FENCE.finditer(text))
+    best: json.JSONDecodeError | None = None
+    if blocks:
+        candidates = ((m[1].strip(), m.start(1) + len(m[1]) - len(m[1].lstrip())) for m in blocks)
+    else:
+        candidates = ((text[m.start() :], m.start()) for m in re.finditer(r"\{", text))
+    for segment, offset in candidates:
         try:
-            obj = json.loads(text[start : end + 1])
-            return obj if isinstance(obj, dict) else None
-        except json.JSONDecodeError:
-            return None
-    return None
+            value = decoder.decode(segment) if blocks else decoder.raw_decode(segment)[0]
+            if isinstance(value, dict):
+                return value, None
+            error = json.JSONDecodeError("Expected a JSON object", text, offset)
+        except json.JSONDecodeError as exc:
+            error = json.JSONDecodeError(exc.msg, text, offset + exc.pos)
+        except (ValueError, RecursionError):
+            error = json.JSONDecodeError("Invalid JSON value or excessive nesting", text, offset)
+        if best is None or error.pos > best.pos:
+            best = error
+    if best is None:
+        best = json.JSONDecodeError("Expected a JSON object", text, len(text) - len(text.lstrip()))
+    return None, best
+
+
+def find_json_object(text: str) -> dict[str, Any] | None:
+    return inspect_json_object(text)[0]

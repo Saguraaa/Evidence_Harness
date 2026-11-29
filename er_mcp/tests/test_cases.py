@@ -111,3 +111,34 @@ def test_wait_polls_half_seconds_and_throttles_sweep(tmp_path: Path, monkeypatch
     finally:
         runner.close()
         store.close()
+
+
+def test_format_retry_counts_against_case_budget_and_emits_evidence(tmp_path: Path) -> None:
+    remaining: list[int] = []
+    diagnostic = {"reason": "not_json_object", "answer": "bad"}
+
+    class Retried(MockAgentAdapter):
+        def invoke(self, action: Action, context: dict) -> AgentResult:
+            remaining.append(context["remaining_agent_calls"])
+            result = super().invoke(action, context)
+            if len(remaining) == 1:
+                result.agent_calls = 2
+                result.format_retry = True
+                result.format_failures.append(diagnostic)
+            return result
+
+    store = SqlCaseStore(f"sqlite:///{tmp_path / 'cases.db'}")
+    runner = CaseRunner(store, Retried(), mock_mode=True, max_calls=3)
+    try:
+        service = CaseService(store, runner, wait_max_s=1, run_sync_max_s=2)
+        report = service.run_sync({"question": "q"})
+        assert remaining == [3, 1]
+        assert report["budget_statistics"]["agent_calls"] == 3
+        events = service.events(report["case_id"], 0, 20)["events"]
+        first = next(event["data"] for event in events if event["type"] == "step.finished")
+        assert first["format_retry"] is True
+        assert first["agent_calls"] == 2
+        assert first["format_failures"] == [diagnostic]
+    finally:
+        runner.close()
+        store.close()

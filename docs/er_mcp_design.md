@@ -127,7 +127,7 @@ Evidence_Harness/
   - 响应：用 `agentarts_client.invoke_chat` 读官方 SSE。共享 `agentarts_client` 的 `TurnAssembler`：正文 `chat.final`、`chat.usage_summary`、独立 `is_complete:true` 标记；空 `patch_segment` 保留 delta，`append` 追加、`replace_turn` 替换整轮（后两种按官方 API 参考实现，未实测）；`chat.error`、`chat.ask_user_question` 都当作失败，`AgentResult.error` 里写明事件类型和 error 字段。
   - 子 Agent 自己的工具调用（`chat.tool_call` / `chat.tool_result`）**汇总进 `AgentResult` 的扩展字段**，再由 `step.finished` 事件带出去，供以后在调用树里显示子 Agent 内部的步骤。
   - 结构化 JSON 用 `prompts` 里的原抽取函数来解析。
-  - 每次调用的超时是 `AGENT_TIMEOUT_S`，默认 300 秒。**不自动重试**，因为调用不幂等。
+  - 每次调用的超时是 `AGENT_TIMEOUT_S`，默认 300 秒。网络异常、超时和平台错误**不自动重试**。唯一例外：完整回答不是合法 JSON 对象，或必需字段缺失/类型不符时，若案例预算还剩额度，在同一步的同一会话补发一次格式纠正，仍受原步骤剩余时限约束，并计入调用预算。
 - **`MockAgent`**：复制原仓库的 `MockAgentAdapter`，本地开发、测试、一致性测试都用它。
 - **`SqlCaseStore`**：SQLAlchemy Core，连接串配置项是 `ER_MCP_STORE_URL`，默认 `sqlite:////tmp/er_mcp.db`；启动时执行 `migrations.py` 建表，用 `CREATE IF NOT EXISTS`。
 - **`EnvAkSkProvider`**：从配置里读 `HUAWEICLOUD_SDK_AK/SK`，`HUAWEICLOUD_SECURITY_TOKEN` 可选。

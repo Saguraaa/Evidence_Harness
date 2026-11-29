@@ -52,7 +52,14 @@ def test_managed_official_stream(shape: str) -> None:
         1,
         transport=httpx.MockTransport(reply),
     )
-    result = client.invoke(Action.DECOMPOSE_CLAIMS, {"task": {"case_id": "ER-123456789A"}, "step": 3})
+    result = client.invoke(
+        Action.DECOMPOSE_CLAIMS,
+        {
+            "task": {"case_id": "ER-123456789A"},
+            "step": 3,
+            "remaining_agent_calls": 1 if shape == "missing" else 2,
+        },
+    )
     assert len(requests) == 1
     assert result.success == (shape == "ok")
     if result.success:
@@ -101,3 +108,63 @@ def test_session_id_is_step_specific_and_rejects_invalid_input() -> None:
     ):
         assert not client.invoke(Action.DECOMPOSE_CLAIMS, context).success
     assert len(seen) == 3
+
+
+@pytest.mark.parametrize("first", ['失效 {"claims":', '{"claims": 42}'])
+@pytest.mark.parametrize("budget", [1, 2])
+def test_format_retry_uses_same_session_and_retains_failure(first: str, budget: int) -> None:
+    requests: list[httpx.Request] = []
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        requests.append(req)
+        session = req.headers["X-Hw-Agentarts-Session-Id"]
+        if len(requests) == 2:
+            assert session == requests[0].headers["X-Hw-Agentarts-Session-Id"]
+            assert "重新输出" in json.loads(req.content)["query"]
+        answer = first if len(requests) == 1 else '{"claims": []}'
+        packets = [official.delta(session, "req", answer), *official.closing_frames(session, "req")]
+        return httpx.Response(
+            200,
+            text="".join(map(official.frame_of, packets)),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    client = ManagedIamAgent(
+        {"Agent04": "https://test.invalid/invoke"},
+        EnvAkSkProvider("test-ak", "test-sk"),
+        "cn-southwest-2",
+        "test",
+        1,
+        transport=httpx.MockTransport(reply),
+    )
+    result = client.invoke(
+        Action.DECOMPOSE_CLAIMS,
+        {"task": {"case_id": "ER-CASE"}, "step": 1, "remaining_agent_calls": budget},
+    )
+    assert len(requests) == result.agent_calls == budget
+    assert result.success is (budget == 2)
+    assert result.format_retry is (budget == 2)
+    (diagnostic,) = result.format_failures
+    assert diagnostic["answer"] == first
+    if first.startswith("失效"):
+        assert diagnostic["json_error"]["offset"] == len(first)
+    else:
+        assert diagnostic["field"] == "claims"
+
+
+def test_format_evidence_redacts_and_caps_serialized_bytes() -> None:
+    from er_mcp.adapters.agents.managed_iam import _format_failure
+
+    secret = "secret-fixture-value"
+    answer = "示" * 3000 + secret + ' {"claims":'
+    error = json.JSONDecodeError("Expecting value", answer, len(answer))
+    failure = _format_failure(answer, error, None, None, (secret, "", None))
+    encoded = json.dumps(failure, ensure_ascii=True).encode("ascii")
+    assert len(encoded) <= 20 * 1024
+    assert failure["answer_truncated"] is False
+    assert secret.encode() not in encoded
+    assert "[REDACTED]" in failure["json_error"]["nearby"]
+    answer *= 3
+    failure = _format_failure(answer, error, None, None, (secret, "", None))
+    assert len(json.dumps(failure, ensure_ascii=True).encode("ascii")) <= 20 * 1024
+    assert failure["answer_truncated"] is True

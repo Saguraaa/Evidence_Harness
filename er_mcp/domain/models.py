@@ -160,6 +160,9 @@ class AgentResult:
     latency_ms: int = 0
     estimated_tokens: int = 0
     observability: dict[str, Any] = field(default_factory=dict)
+    agent_calls: int = 1
+    format_retry: bool = False
+    format_failures: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

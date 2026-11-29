@@ -69,9 +69,15 @@ class EviRouteOrchestrator:
         if not self.deadline_reached():
             # 第一步固定为论断拆解；后续所有动作由状态和场景策略决定。
             first = self._invoke(
-                1, Action.DECOMPOSE_CLAIMS, task, ledger, current_state, previous_results
+                1,
+                Action.DECOMPOSE_CLAIMS,
+                task,
+                ledger,
+                current_state,
+                previous_results,
+                call_limit - calls,
             )
-            calls += 1
+            calls += first.agent_calls
             action_counts[Action.DECOMPOSE_CLAIMS.value] = 1
             total_tokens += first.estimated_tokens
             total_latency += first.latency_ms
@@ -114,9 +120,15 @@ class EviRouteOrchestrator:
             before = current_state
             evidence_before = len(ledger.evidence)
             result = self._invoke(
-                route_round + 1, candidate.action, task, ledger, current_state, previous_results
+                route_round + 1,
+                candidate.action,
+                task,
+                ledger,
+                current_state,
+                previous_results,
+                call_limit - calls,
             )
-            calls += 1
+            calls += result.agent_calls
             action_counts[candidate.action.value] = action_counts.get(candidate.action.value, 0) + 1
             total_tokens += result.estimated_tokens
             total_latency += result.latency_ms
@@ -166,9 +178,15 @@ class EviRouteOrchestrator:
         elif calls < call_limit:
             before = current_state
             final_result = self._invoke(
-                len(traces) + 1, Action.FINAL_SYNTHESIS, task, ledger, current_state, previous_results
+                len(traces) + 1,
+                Action.FINAL_SYNTHESIS,
+                task,
+                ledger,
+                current_state,
+                previous_results,
+                call_limit - calls,
             )
-            calls += 1
+            calls += final_result.agent_calls
             total_tokens += final_result.estimated_tokens
             total_latency += final_result.latency_ms
             synthesis = (
@@ -284,9 +302,11 @@ class EviRouteOrchestrator:
         ledger: EvidenceLedger,
         state: Any,
         previous_results: list[dict[str, Any]],
+        remaining_agent_calls: int,
     ) -> AgentResult:
         context = {
             "step": step,
+            "remaining_agent_calls": remaining_agent_calls,
             "task": task.to_dict(),
             "claims": [asdict(x) for x in ledger.claims.values()],
             "ledger": ledger.to_dict(),

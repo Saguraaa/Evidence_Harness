@@ -48,6 +48,9 @@ class StoreObserver(NullObserver):
                 "latency_ms": result.latency_ms,
                 "error": result.error,
                 **result.observability,
+                "agent_calls": result.agent_calls,
+                "format_retry": result.format_retry,
+                "format_failures": result.format_failures,
             },
         )
 

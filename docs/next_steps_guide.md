@@ -177,3 +177,48 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 
 未观察到追问、暂停、中断或 `chat.error`。所有事件数据帧均有 `event:` 行且 `session_id` 与请求一致；带 `request_id` 的数据帧中，仅 `context.usage` 与响应请求 ID 不同。Agent03 的 #14 是无 `event:`、无 `data:` 的块，不计为业务事件。Agent03～07 的 JSON 均从拼接后的 `chat.delta` 取得；这里只诊断 JSON 形状，不代表生产 §6.1 已通过。所有实测仅覆盖 `patch_segment`，未观察到 `append` 或 `replace_turn`。Agent05 的动作输出类型差异与双帧组装是两个问题，均不擅自放宽。采集结束时未修改代码或平台配置；后续本地改动和复验见下。
 **统一组装与动作指令修订：本地 §6.0 预验收**。Python 67 项通过（含七份实测形状在 Harness 和 er_mcp 的双端回放、异常尾帧、Agent05 对象不被接受及五组原 MAS 领域一致性）；Ruff、mypy、Fake E2E、Prettier、Vitest 72 项和生产构建通过。原 MAS 清单哈希与联调前一致。两项改动待分别批准提交；尚未发出重新验收 §6.1 的真实请求。
+
+### §6.1 严格复测（2026-11-29）
+
+提交 `71d497e`、`edb2779` 后 §6.0 复验通过：Python 67 项、前端 72 项、Ruff、mypy、Fake E2E、Prettier 和生产构建通过；原 MAS 哈希与联调前一致。经批准执行 §6.1，使用生产解析器，不重试。脱敏摘要见 `.local/live/er-mcp-6-1-strict-20261129.jsonl`，不含正文或凭据。
+
+| Agent / 动作 | HTTP / 耗时 | final_mode | 工具调用 / 结果 | 严格复测结果 |
+|---|---|---|---|---|
+| 02 / `SEARCH_SUPPORT` | 200 / 10.000 秒 | `patch_segment` | 0 / 0 | 链路通过；`evidence` 是空数组。无可核验条目，且 Agent02 未关联知识库；无法核验 `source_id`、原文引文或页码，知识库来源未通过核验，也无依据判断来源编造。 |
+| 03 / `RUN_METHOD_AUDIT` | 200 / 13.625 秒 | `patch_segment` | 1 / 1 | 通过；`findings` 为数组，`overall_risk` 为字符串。 |
+| 04 / `DECOMPOSE_CLAIMS` | 200 / 10.734 秒 | `patch_segment` | 0 / 0 | 组装完成，但无法从回答解析出完整 JSON 对象，未进入 `claims` 校验。按首个失败即停。 |
+| 05～07 | — | — | — | 未发送请求；Agent05 的新动作指令尚未线上验证。 |
+
+§6.1 未通过，未进入 §6.2。未保留 Agent04 正文，不能仅凭此结果判断是模型输出还是组装后的内容出了问题；未修改生产解析或 Agent 配置。
+
+### §6.1 Agent04 单次诊断（2026-11-29）
+
+经批准仅向 Agent04 发送一次与严格复测相同的 `DECOMPOSE_CLAIMS` 任务，不重试。HTTP 200，17.110 秒，正文为 `patch_segment`；`chat.delta` 拼接与生产 `TurnAssembler` 输出均为 3666 字符，且逐字符相同。两者的整段 JSON 检查均因开头是代码围栏而在第 1 行第 1 列报错；现有解析器能从中提取合法 JSON 对象。`claims` 是数组，10 项均为对象，`claim_id`、`text`、`claim_type`、`importance`、`conditions` 均齐且类型符合。本次严格解析通过，上一轮失败未复现；不能据此确定上一轮根因。脱敏摘要与帧结构见 `.local/live/agent04-strict-diagnostic-20261129.json`，无正文、无凭据。未修改生产代码或 Agent 配置，未调用 Agent05～07，§6.1 整体仍待完成。
+
+### §6.1 继续验证 Agent05～07（2026-11-29）
+
+经批准从 Agent05 继续，逐个各发一次，不重试。脱敏摘要见 `.local/live/er-mcp-6-1-strict-05-07-20261129.jsonl`。
+
+| Agent / 动作 | HTTP / 耗时 | final_mode | 工具调用 / 结果 | 严格复测结果 |
+|---|---|---|---|---|
+| 05 / `AUDIT_DATASET` | 200 / 8.016 秒 | `patch_segment` | 0 / 0 | 新指令通过；`findings` 是数组，7 项均具备 `dimension`、`status`、`severity`、`finding` 字符串字段；`condition_gaps` 是数组，8 项均为字符串。 |
+| 06 / `RESOLVE_CONFLICT` | 200 / 6.890 秒 | `patch_segment` | 0 / 0 | 通过；`conflicts` 是数组。 |
+| 07 / `FINAL_SYNTHESIS` | 200 / 10.125 秒 | `patch_segment` | 1 / 1 | 通过；`decision`、`summary` 是字符串，`recommendations`、`limitations`、`unresolved_questions`、`evidence_ids_used` 均为数组。 |
+
+§6.1 调用链路通过：Agent02～07 均已各有一次通过严格解析的实测。Agent04 曾单次失败，随后通过，原失败原因未确定；Agent02 的 `evidence` 为空数组，知识库原文来源未验证。未进入 §6.2，未修改生产代码或 Agent 配置。
+
+### §6.1 Agent04 格式重试改动后的五次实测（2026-11-29）
+
+§6.0 全量复验先通过：Python 74 项（含原 MAS 一致性、同会话格式重试、无剩余额度、事件留证及 20 KiB 脱敏上限）、Ruff、mypy、Fake E2E、Prettier、Vitest 72 项和生产构建；原 MAS 文件清单哈希与联调前一致。
+
+经批准对 Agent04 连续执行五次 `DECOMPOSE_CLAIMS`，每次是独立案例/会话。脱敏诊断见 `.local/live/agent04-format-retry-20261129.jsonl`。五次均 HTTP 200、首次即通过，实际共五条请求，无失败样本、未触发线上格式重试；同会话补发和预算扣减由离线测试验证。
+
+| 次数 | 耗时 | `claims` 项数 | 首次通过 | 格式重试 | 失败分类 |
+|---:|---:|---:|---|---|---|
+| 1 | 47.829 秒 | 11 | 是 | 否 | 无 |
+| 2 | 8.733 秒 | 9 | 是 | 否 | 无 |
+| 3 | 16.797 秒 | 8 | 是 | 否 | 无 |
+| 4 | 18.172 秒 | 10 | 是 | 否 | 无 |
+| 5 | 16.108 秒 | 10 | 是 | 否 | 无 |
+
+原始偶发失败根因仍未确定。未修改云端 Agent 配置，未放宽 `EXPECTED_FIELDS`；尚未重新从 Agent02 跑 §6.1，也未进入 §6.2。
