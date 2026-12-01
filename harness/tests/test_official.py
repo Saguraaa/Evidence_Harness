@@ -497,3 +497,40 @@ def test_live_final_marker_preserves_answer(tmp_path: Path) -> None:
         assert row["content"] == "hello"
 
     asyncio.run(test())
+
+
+def test_fake_agent_sends_sse_comments_while_waiting_for_skill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def slow_skill(_url: str, _argv: list[str]) -> str:
+        await asyncio.sleep(0.06)
+        return '{"case_id":"ER-TEST","runtime_session_id":"erc-fixture","mcp_session_id":"m1"}\n{"status":"running"}\n'
+
+    monkeypatch.setattr("fakes.fake_agent01.mcp", slow_skill)
+    monkeypatch.setattr("fakes.fake_agent01.HEARTBEAT_INTERVAL_S", 0.01)
+
+    async def test() -> None:
+        app = create_app(Settings(fake_mode="normal"))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            response = await client.post(
+                "/v1/chat/completions",
+                headers={"X-Hw-Agentarts-Session-Id": S},
+                json={"query": "research question"},
+            )
+        text = response.raise_for_status().text
+        call, after_call = text.split("event: chat.tool_call\n", 1)
+        before_result, result = after_call.split("event: chat.tool_result\n", 1)
+        assert ": keepalive\n\n" in before_result
+        assert ": keepalive" not in call + result
+
+        async def lines() -> AsyncIterator[str]:
+            for line in text.splitlines():
+                yield line
+
+        names = [name async for name, _ in frames(lines())]
+        assert names.count("chat.tool_result") == 1
+        assert names.count("chat.final") == 2
+
+    asyncio.run(test())

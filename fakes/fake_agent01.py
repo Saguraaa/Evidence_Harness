@@ -23,6 +23,7 @@ MODES = ("permission", "parallel", "ask_user", "hide_tool_calls", "session_expir
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 USER_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 MODEL = "Fake Agent01"
+HEARTBEAT_INTERVAL_S = 15.0
 ALLOW, DENY = "允许", "拒绝"
 
 
@@ -240,27 +241,41 @@ def create_app(settings: Settings) -> FastAPI:
             await asyncio.sleep(0.25)
             tasks = [asyncio.create_task(run(name, tool_id, job)) for name, tool_id, _, job in calls]
             case_result: Row | None = None
-            for _ in tasks:
-                name, tool_id, result = await outcome.get()
-                if isinstance(result, Exception):
+            try:
+                for _ in tasks:
+                    while True:
+                        try:
+                            async with asyncio.timeout(HEARTBEAT_INTERVAL_S):
+                                name, tool_id, result = await outcome.get()
+                        except TimeoutError:
+                            # Transport heartbeat, not an InvokeChat event.
+                            yield ": keepalive\n\n"
+                        else:
+                            break
+                    if isinstance(result, Exception):
+                        if show:
+                            yield emit(official.tool_update(session, request_id, name, tool_id, "error"))
+                        yield emit(official.error(session, request_id, f"本地 mock MCP 失败：{result}"))
+                        await asyncio.gather(*tasks)
+                        return
+                    if tool_id == case_tool_id:
+                        header, _, tail = result.partition("\n")
+                        first = json.loads(header)
+                        terminal, _, payload = tail.partition("\n")
+                        envelope = (
+                            json.loads(payload)
+                            if payload and json.loads(terminal)["status"] == "completed"
+                            else {}
+                        )
+                        case_result = envelope.get("result") or first
+                        case_result.setdefault("decision", "待完成")
                     if show:
-                        yield emit(official.tool_update(session, request_id, name, tool_id, "error"))
-                    yield emit(official.error(session, request_id, f"本地 mock MCP 失败：{result}"))
-                    await asyncio.gather(*tasks)
-                    return
-                if tool_id == case_tool_id:
-                    header, _, tail = result.partition("\n")
-                    first = json.loads(header)
-                    terminal, _, payload = tail.partition("\n")
-                    envelope = (
-                        json.loads(payload)
-                        if payload and json.loads(terminal)["status"] == "completed"
-                        else {}
-                    )
-                    case_result = envelope.get("result") or first
-                    case_result.setdefault("decision", "待完成")
-                if show:
-                    yield emit(official.tool_result(session, request_id, name, tool_id, result))
+                        yield emit(official.tool_result(session, request_id, name, tool_id, result))
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
             assert case_result
             yield emit(official.usage_metadata(session, request_id, MODEL, 185, 420, 260, 40, 3))
             cid = case_result["case_id"]
