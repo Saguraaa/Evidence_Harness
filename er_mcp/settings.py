@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     )
 
     er_agent_mode: Literal["managed_iam", "mock"] = "mock"
+    er_credential_source: Literal["env", "agency"] = "env"
     agent02_chat_url: str = Field(default="", repr=False)
     agent03_chat_url: str = Field(default="", repr=False)
     agent04_chat_url: str = Field(default="", repr=False)

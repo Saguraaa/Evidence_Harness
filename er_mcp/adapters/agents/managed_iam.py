@@ -58,7 +58,8 @@ class ManagedIamAgent:
             "http_status": None,
         }
         result = AgentResult(agent_id=agent_id, action=action.value, success=False, observability=meta)
-        ak, sk, token = self.credentials.credentials()
+        ak = sk = ""
+        token: str | None = None
         try:
             if (
                 not isinstance(step, int)
@@ -83,14 +84,6 @@ class ManagedIamAgent:
             )
             if timeout <= 0:
                 raise TimeoutError
-            client = InvokeChatClient(
-                url,
-                V11Signer(ak, sk, self.region, token),
-                timeout_s=timeout,
-                transport=self.transport,
-                include_error_body=False,
-                on_status=lambda status: meta.update(http_status=status),
-            )
             prompt = build_prompt(action, context)
             async with asyncio.timeout(timeout):
                 for attempt in range(2 if context.get("remaining_agent_calls", 1) >= 2 else 1):
@@ -103,6 +96,15 @@ class ManagedIamAgent:
                         + prompt
                         if attempt
                         else prompt
+                    )
+                    ak, sk, token = await asyncio.to_thread(self.credentials.credentials)
+                    client = InvokeChatClient(
+                        url,
+                        V11Signer(ak, sk, self.region, token),
+                        timeout_s=timeout,
+                        transport=self.transport,
+                        include_error_body=False,
+                        on_status=lambda status: meta.update(http_status=status),
                     )
                     answer = await self._answer(client, session_id, query, meta)
                     result.estimated_tokens += max(1, len(query) // 4 + len(answer) // 4)

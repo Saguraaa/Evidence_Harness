@@ -32,13 +32,13 @@ docker image inspect er-mcp:arm64-local --format '{{.Os}}/{{.Architecture}}'
 
    将 `<版本>` 替换成实际标签，记录推送返回的摘要。
 2. 按 [Skill 接入指引](skill_integration_guide.md) 阶段 A，在「智能体运行时」选择 MCP Server，选择上述镜像，端口 `8000`，路径 `/mcp`，入站认证选 **API Key**。创建或更新运行时前再次确认；遇到新建付费资源、修改网络或新增授权，先停下来问用户。Managed Agent 不直接挂载 MCP。
-3. 运行时配置如下。**入站 API Key 和出站 IAM 凭据不是同一份凭据**。由用户在控制台填写，凭据不能进入镜像、日志或 Git。签名凭据方案须先按设计 §6.4 核实委托机制，再由用户决定。
+3. 运行时配置如下。**入站 API Key 和出站 IAM 凭据不是同一份凭据**。由用户在控制台填写，凭据不能进入镜像、日志或 Git。已选择运行时委托；创建、绑定或授权前须另行同意。
 
    | 配置 | 填写原则 |
    |---|---|
    | `ER_AGENT_MODE` | `managed_iam` |
    | `AGENT02_CHAT_URL`～`AGENT07_CHAT_URL` | 各 Managed Agent 的完整官方 InvokeChat 地址 |
-   | `HUAWEICLOUD_SDK_AK`、`HUAWEICLOUD_SDK_SK`、`HUAWEICLOUD_SECURITY_TOKEN` | 按批准的最小权限方案填写，仅使用临时凭据时填 token |
+   | `ER_CREDENTIAL_SOURCE` | 云端填 `agency`，运行时绑定仅可调用目标子 Agent 的委托；不填写 AK/SK/token。每次调用向本机元数据服务取临时凭据，失败不回退。本地联调用 `env`。 |
    | `AGENTARTS_REGION`、`ER_USER_ID` | `cn-southwest-2`；填经过确认的用户标识 |
    | `ER_MAX_AGENT_CALLS`、`ER_MAX_ROUNDS`、`ER_CASE_MAX_S`、`AGENT_TIMEOUT_S` | 初次联调默认 `10`、`8`、`1200`、`300` 秒（后两项为时间） |
    | `CASE_WORKERS`、`RUN_SYNC_MAX_S`、`WAIT_MAX_S` | 默认 `4`、`840` 秒、`50` 秒 |

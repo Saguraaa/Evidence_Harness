@@ -1,22 +1,30 @@
 from er_mcp.adapters.agents.managed_iam import ManagedIamAgent
 from er_mcp.adapters.agents.mock import MockAgentAdapter
-from er_mcp.adapters.credentials import EnvAkSkProvider
+from er_mcp.adapters.credentials import AgencyStsProvider, EnvAkSkProvider
 from er_mcp.adapters.store.sql import SqlCaseStore
 from er_mcp.application.cases import CaseService
 from er_mcp.application.runner import CaseRunner
-from er_mcp.ports import AgentPort
+from er_mcp.ports import AgentPort, CredentialProvider
 from er_mcp.settings import Settings
 
 
 def managed_agent(settings: Settings, deadline: float | None = None) -> ManagedIamAgent:
-    ak = settings.huaweicloud_sdk_ak.get_secret_value()
-    sk = settings.huaweicloud_sdk_sk.get_secret_value()
-    if not ak or not sk or not settings.er_user_id:
-        raise ValueError("managed_iam 模式需要配置 AK/SK 和 ER_USER_ID")
-    token = settings.huaweicloud_security_token.get_secret_value() or None
+    if not settings.er_user_id:
+        raise ValueError("managed_iam 模式需要 ER_USER_ID")
+    provider: CredentialProvider
+    if settings.er_credential_source == "agency":
+        provider = AgencyStsProvider()
+    else:
+        ak = settings.huaweicloud_sdk_ak.get_secret_value()
+        sk = settings.huaweicloud_sdk_sk.get_secret_value()
+        if not ak or not sk:
+            raise ValueError("env 凭据模式需要 AK/SK")
+        provider = EnvAkSkProvider(
+            ak, sk, settings.huaweicloud_security_token.get_secret_value() or None
+        )
     return ManagedIamAgent(
         settings.agent_urls(),
-        EnvAkSkProvider(ak, sk, token),
+        provider,
         settings.agentarts_region,
         settings.er_user_id,
         settings.agent_timeout_s,
