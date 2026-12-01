@@ -260,6 +260,34 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 
 §6.0 离线复验通过：Python 78 项（含 MAS 一致性、Skill CLI JSON/SSE、会话复用和无凭据错误、Bearer、排队超时），Ruff、mypy、模拟端到端测试（新版 er_mcp + mock 子 Agent）、Prettier、前端 73 项及生产构建通过。原 MAS 哈希与联调前一致。真实 §6.3 尚未启动；待本地提交说明确认后，由用户在自己的终端运行服务。真实 Agent01 Skill 仍在 §6.5 验证。
 
+### §6.3 本机 Skill → er_mcp → 真实子 Agent（2026-11-30）
+
+| 检查项 | 实测结果 | 判定 |
+|---|---|---|
+| Harness 发起一轮，模拟 Agent01 执行真实 Skill CLI | 隔离运行 `run_01M8N3K8D8BYA5YP1SBCQC5J0R`，案例 `ER-84B8EB7250`，Harness 157.798 秒完成，无流错误；未调用真实 Agent01。 | 通过 |
+| Skill 首行与会话 | bash stdout 首行 JSON 含匹配的 `case_id`、`status: running` 和 `mcp_session_id: null`。本机 MCP 不分配会话 ID；本轮未实测非空 ID 转发，平台会话行为留待 §6.4。 | 本机首行通过；云端会话未验证 |
+| MCP 完整结果 | `get_case_result` 返回 `found:true`、`completed` 和完整报告；`mock_mode:false`，实际执行 Agent04 拆解、Agent02 检索两次、Agent07 综合（4/10 次调用）。停止原因 `ABSTAIN_INSUFFICIENT_EVIDENCE`，结论 `INSUFFICIENT_EVIDENCE`，证据 0 条；不是网络失败、预算耗尽或超时。 | 通过 |
+| Harness 识别与拉取 | `case.detected` 使用 `tool_result`，随后 `case.fetched`；案例 ID 一致，案例节点作为实际观测挂在 bash 节点下，四个步骤挂在案例节点下。证据图接口返回 1 个回答、12 个论断、0 条边，与无证据相符。 | 通过：已用用户截图核对调用图渲染，案例下依次显示拆解论断、两次检索支持证据、合成判断 |
+| 原 MAS 文件哈希 | 与本轮开始前 `.local/mas-post-skill-local.json` 一致。 | 通过 |
+
+§6.3 通过。未部署、未推送、未发布。§6.4 的云端签名凭据方案及各云端操作仍须先经用户确认。
+
+### §6.4 前置：运行时委托与新版镜像（2026-11-30）
+
+| 检查项 | 实测结果 | 判定 |
+|---|---|---|
+| 出站取证 | `agency` 显式选择元数据取证，按每次签名刷新，无长期密钥回退；使用模拟元数据做离线验证，未请求真实元数据或子 Agent。 | 本地通过，云端授权与取证待测 |
+| 离线回归 | 85 项 Python 测试、Ruff 格式与 lint、类型检查（37 个文件）、模拟端到端通过。 | 通过 |
+| 本地 ARM64 构建 | Docker 引擎可用；构建在查询 `python:3.11-slim` 的 Docker Hub 匿名拉取令牌时连接超时，尚未进入应用构建。 | 未通过，未进行本版容器冒烟、推送或部署 |
+| 本地 ARM64 构建复验 | 用户拉取 `python:3.11-slim` 后构建成功；`er-mcp:agency-arm64-local` 实测 `linux/arm64`，本地镜像清单摘要 `sha256:2bb742ce7ee9c2f0e881d8e212edd19fee159a2e825fc32c0451f0f54960786d`。 | 通过，未推送 |
+| 新版容器冒烟 | 禁用外网、未加载凭据；健康检查、MCP 初始化、8 个工具、未知案例返回 `found:false`、模拟案例完成且可取回完整结果。 | 本地通过；真实委托与托管端点仍待验证 |
+| SWR 推送 | 用户登录后，将 `llz-evidence/er-mcp:20261130-agency-arm64` 推送到西南-贵阳一。SWR 返回的清单摘要 `sha256:2bb742ce7ee9c2f0e881d8e212edd19fee159a2e825fc32c0451f0f54960786d` 与通过冒烟的本地镜像一致。 | 通过；未创建运行时、未变更 IAM 权限 |
+| 创建托管 MCP 运行时 | 用户在西南-贵阳一创建 `runtime-zsiywzxi`，反馈控制台状态为「正常」。 | 创建完成（用户确认）；尚未从本机验证端点、入站认证或出站委托，未启动云端案例 |
+| 托管端点只读验收（本地预检） | 当前仓库 `.env` 未读到非空的 `MAS_MCP_URL`、`MAS_MCP_API_KEY`；在发送请求前停止，未输出凭据。 | 待补齐配置，尚未验证网关 |
+| 托管 MCP 只读连通性 | 使用控制台提供的精确访问地址（保留 `/invocations?endpoint=Latest`）。无凭据初始化返回 401；Bearer 初始化识别为 EvidenceRoute MCP，列出预期 8 个工具，未知案例 `get_case_status` 返回 `found:false` 且 ID 匹配。 | 通过；本次未收到 `Mcp-Session-Id`，请求头是否透传不可判定。未启动案例、未验证出站 IAM 或会话亲和性。 |
+| §6.4 单案例：客户端指定 MCP 会话，静默 5 分钟 | `ER-70FC2C940B`：初始化 HTTP 200，通知 202，唯一一次 `start_case` HTTP 200（0.610 秒）返回 `queued`；静默 300.0 秒后，用相同 `Mcp-Session-Id` 查同一案例，HTTP 200、`found:false`。四次响应均未返回会话头。 | 案例可查回这一项未通过；未取得事件、结果或子 Agent 调用证据，后台是否继续、委托是否有效及是否命中同一实例均未知。未重发启动请求。 |
+| §6.4 导出日志复核（12-01） | 7337 行 CSV 中按完整案例步骤会话 ID 关联，11-30 北京时间首次出现 23:05:19 Agent04/1、23:06:14 Agent02/2、23:06:28 Agent02/3、23:07:20 Agent07/4；四步都有模型调用开始记录，均在静默期。另有 23:20:44 的 5 条 MCP 启动及 `/ping` 404 日志，无本次两请求的实例配对。 | 已证明无轮询期间后台推进且实际触达子 Agent；案例终态、结果是否写入、启动/查询是否同实例仍未知。仅离线分析，未重跑。 |
+
 ### §6.4 会话路由与健康检查修订（2026-12-01）
 
 | 检查项 | 实测结果 | 判定 |
@@ -267,3 +295,37 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 | §6.0 离线复验 | Python 86 项、前端 73 项；Ruff、mypy（37 个源文件）、Prettier、生产构建、模拟端到端及原 MAS 哈希比对通过。测试覆盖 GET `/ping` 忙闲、实例信息、Skill 与 Harness 请求头。 | 通过；仅本地，不代表平台路由已验证 |
 | 新版 ARM64 镜像 | 构建命令未能连接 Docker Desktop Linux 引擎（本机命名管道不存在）。 | 待 Docker 启动后重新构建及断网容器冒烟；未推送、未部署或发云端请求 |
 | 新版 ARM64 镜像复验 | Docker Desktop 启动后，本地 `er-mcp:session-arm64-local` 构建成功，架构 `linux/arm64`，镜像清单摘要 `sha256:a3b283bca81df582cdf30df949054ba4d85fee2672ee08a78a4ed67c1d4a7861`。断网容器通过 `/health`、`GET /ping`（Healthy）、MCP 初始化、9 个工具、`get_server_info` 返回稳定实例、未知案例 `found:false`、模拟案例和完整结果取回。 | 本地通过；未推送、未更新运行时或发云端请求 |
+| 会话修订镜像推送 | 西南-贵阳一 SWR `llz-evidence/er-mcp:20261201-session-arm64` 推送成功，远端清单摘要 `sha256:a3b283bca81df582cdf30df949054ba4d85fee2672ee08a78a4ed67c1d4a7861` 与本地受测镜像一致。 | 通过；未更新运行时，未发送诊断请求 |
+| 运行时更新 | 用户在控制台确认完成现有 `runtime-zsiywzxi` 镜像更新。 | 用户确认；以下五次请求均可调用新版 `get_server_info`。 |
+
+#### 会话路由对照实测（北京时间 2026-12-01）
+
+| 请求 | HTTP | 实例 ID | 进程启动时间（UTC+08:00） | 运行中案例数 | 响应含 `Mcp-Session-Id` |
+|---|---:|---|---|---:|---|
+| S1-1 | 200 | `451aa8f7a57a4e6a865d913e7ec89314` | `2026-12-01T11:57:52.145+08:00` | 0 | 无 |
+| S1-2 | 200 | `451aa8f7a57a4e6a865d913e7ec89314` | `2026-12-01T11:57:52.145+08:00` | 0 | 无 |
+| S2 | 200 | `8bc971f6c69e4796b8e6db8d5e149ef0` | `2026-12-01T11:59:00.096+08:00` | 0 | 无 |
+| no-header-1 | 200 | `52cd401af98e45b18d5563c8fc831cba` | `2026-12-01T11:59:01.086+08:00` | 0 | 无 |
+| no-header-2 | 200 | `1c923ab3ed6549a2b29af77ab11f1ca6` | `2026-12-01T11:59:01.186+08:00` | 0 | 无 |
+
+路由对照通过：携带相同 `X-Hw-Agentarts-Session-Id` 的 S1 两次命中同一实例；不同会话 S2 命中另一实例；本次不带此头的两次请求各命中不同实例。该结果不是旧案例两次请求的直接实例证据。只读诊断未启动案例、未调用模型；真实案例静默 300 秒后的查回和平台 `/ping` 的 `HealthyBusy` 尚待验证。
+
+#### 同会话静默 5 分钟真实案例（北京时间 2026-12-01）
+
+| 检查项 | 实测结果 | 判定 |
+|---|---|---|
+| 启动与静默 | 案例 `ER-DC8A838F04`：初始化 HTTP 200、通知 HTTP 202、仅一次 `start_case`（HTTP 200，0.531 秒）返回 `queued`；2026-12-01T12:03:03.164+08:00 至 2026-12-01T12:08:03.166+08:00 期间 300.0 秒未发业务请求。 | 通过 |
+| 同会话查询与后台执行 | 用相同 `X-Hw-Agentarts-Session-Id` 查询，HTTP 200、`found:true`、`completed`；拉回 15 条事件。静默窗口内四步均成功：Agent04 `DECOMPOSE_CLAIMS` → Agent02 `SEARCH_SUPPORT` → Agent02 `SEARCH_SUPPORT` → Agent07 `FINAL_SYNTHESIS`；`case.finished` 时间为 2026-12-01T12:05:22.241+08:00，距 `case.started` 138.330 秒。 | 通过；无轮询仍执行并完成 |
+| 结果与网关 | 完整结果案例 ID 匹配，`mock_mode:false`，4 次子 Agent 调用，终止原因为 `ABSTAIN_INSUFFICIENT_EVIDENCE`（业务上证据不足，不是运行失败）；发送 `start_case` 至完成查回共 303.703 秒（含静默）。本轮请求均返回 200 或 202，未见网关超时，未返回 `Mcp-Session-Id`。 | 通过 |
+| 云端 `GET /ping` | 未取得本轮平台探测 `HealthyBusy` 的响应证据；静默期间未主动发探测请求，也未用其他工具结果代替。 | 未观测；本地 Busy 测试不作云端通过依据 |
+| 原 MAS 仓库一致性 | 使用 `scripts/mas_manifest.py` 重新生成哈希快照，与联调前快照完全一致。 | 通过 |
+
+真实案例查回与后台执行验证通过；云端 `HealthyBusy` 单项未观测。停在 §6.4，未开始 §6.5。
+
+| 补查项 | 结果 | 判定 |
+|---|---|---|
+| 云端 `/ping` 日志补查 | 目标为 `runtime-zsiywzxi` 的 LTS 日志，时间范围为北京时间 2026-12-01 12:03～12:08。本机没有该时段的导出文件；当前无法访问控制台，未取得平台探测的状态码及响应正文。未向运行时发新请求。 | 未观测（未取得日志，不等于已检索无记录）；不阻塞 §6.5。 |
+
+#### 待决事项：Agent02 知识库与证据可追溯性（联调后决定）
+
+Agent02 尚未挂知识库。真实案例可能没有证据条目，或只有模型提供、未能追溯到原文的线索；Agent04 在缺少可追溯原文时也无法核验。演示时预期多为「证据不足」或「需要人工复核」，不把链路通过当作证据已经核验。可选方向：如实演示；给 Agent02 增加学术搜索 Skill；或在本地补查论文（原 E1/E2 精简版）。由用户在联调完成后决定，本阶段不实施。
