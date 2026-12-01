@@ -17,7 +17,7 @@ docker image inspect er-mcp:arm64-local --format '{{.Os}}/{{.Architecture}}'
 
 输出须为 `linux/arm64`。Dockerfile 专用忽略文件只放行锁文件导出的依赖清单和运行所需的三个代码目录（`er_mcp`、`agentarts_client`、`contracts`），不传送 `.env`、联调数据、测试缓存或原 MAS。pip 安装时校验导出依赖的哈希。
 
-本地冒烟仅用 `ER_AGENT_MODE=mock` 启动容器，不加载 `.env`、不挂载宿主机数据。确认 `GET /health`；用同时含 `application/json` 和 `text/event-stream` 的 `Accept` 请求头对 `POST /mcp` 依次调用 `initialize`、`tools/list`（八个工具）、`tools/call` → `get_case_status`（不存在的 `case_id` 应返回 `found:false`）。本地通过不等于公网网关或 IAM 已验证。
+本地冒烟仅用 `ER_AGENT_MODE=mock` 启动容器，不加载 `.env`、不挂载宿主机数据。确认 `GET /health`、`GET /ping`；用同时含 `application/json` 和 `text/event-stream` 的 `Accept` 请求头对 `POST /mcp` 依次调用 `initialize`、`tools/list`（九个工具）、`tools/call` → `get_case_status`（不存在的 `case_id` 应返回 `found:false`）。本地通过不等于公网网关或 IAM 已验证。
 
 ## 推送与托管（§6.4，逐项取得用户同意）
 
@@ -42,12 +42,13 @@ docker image inspect er-mcp:arm64-local --format '{{.Os}}/{{.Architecture}}'
    | `AGENTARTS_REGION`、`ER_USER_ID` | `cn-southwest-2`；填经过确认的用户标识 |
    | `ER_MAX_AGENT_CALLS`、`ER_MAX_ROUNDS`、`ER_CASE_MAX_S`、`AGENT_TIMEOUT_S` | 初次联调默认 `10`、`8`、`1200`、`300` 秒（后两项为时间） |
    | `CASE_WORKERS`、`RUN_SYNC_MAX_S`、`WAIT_MAX_S` | 默认 `4`、`840` 秒、`50` 秒 |
-   | `ER_MCP_STORE_URL` | 初次使用 `sqlite:////tmp/er_mcp.db`；容器内数据库不跨实例共享，不能当作长期存储 |
+   | `ER_MCP_STORE_URL` | 初次使用 `sqlite:////tmp/er_mcp.db`；案例数据只存在于该会话的沙箱；默认空闲约 15 分钟后回收，Harness 须在窗口内拉取。长期持久化另行评估会话存储、SFS Turbo 或 RDS |
    | `ER_MCP_API_KEY` | **云端留空**，仅平台网关负责入站认证；本地开发可配置这个值测试应用层 Bearer |
 
 ## 托管端点验收（首个真实请求前另行确认）
 
 1. 用户从运行时详情取得完整 `/mcp` 外部调用地址和平台 API Key，只填本机 `.env` 的 `MAS_MCP_URL`、`MAS_MCP_API_KEY`，不用发到聊天。联调数据另用 `HARNESS_DATA_DIR`（如 `.local/live/`）。
-2. 先从本机验证 `Authorization: Bearer`：初始化、列八个工具、查不存在的案例；不带认证头应被网关拒绝。记下 `Mcp-Session-Id` 是否返回，以及请求头透传是否可判定。未完成阶段 B 时使用临时探针，不要用旧 Harness 认证路径推断网关行为。
-3. 再按 §6.4 跑一个案例，确认结果能查到、记录总耗时和网关超时表现；查不到已创建的案例时先核对同一端点及多实例路由，不擅自换存储或增购资源。
-4. 通过后按 Skill 指引完成 Agent01 接入和 Harness 端到端验收。用户自行启动开发服务。按实测填写联调记录，结束后用 `scripts/mas_manifest.py` 对照起始快照，确认原 MAS 未变更。
+2. 先从本机验证 `Authorization: Bearer`：初始化、列九个工具、查不存在的案例；不带认证头应被网关拒绝。记下 `Mcp-Session-Id` 是否返回，以及请求头透传是否可判定。未完成阶段 B 时使用临时探针，不要用旧 Harness 认证路径推断网关行为。
+3. 先用 `get_server_info` 对照 S1 两次、S2 一次、无会话头两次；仅 S1 稳定且 S2 实例不同才进入下一步。`X-Hw-Agentarts-Session-Id` 是沙箱路由头，`Mcp-Session-Id` 仅复用服务端返回值。
+4. 再按 §6.4 跑一个案例，确认结果能查到、记录总耗时和网关超时表现；查不到已创建的案例时先核对同一端点及多实例路由，不擅自换存储或增购资源。
+5. 通过后按 Skill 指引完成 Agent01 接入和 Harness 端到端验收。用户自行启动开发服务。按实测填写联调记录，结束后用 `scripts/mas_manifest.py` 对照起始快照，确认原 MAS 未变更。

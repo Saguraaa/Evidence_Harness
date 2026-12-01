@@ -12,7 +12,13 @@ class MasMcpCaseSource:
     def __init__(self, url: str, key: str) -> None:
         self.url, self.key = url, key
 
-    async def call(self, name: str, arguments: Row, mcp_session_id: str | None = None) -> Row:
+    async def call(
+        self,
+        name: str,
+        arguments: Row,
+        mcp_session_id: str | None = None,
+        runtime_session_id: str | None = None,
+    ) -> Row:
         if not self.url:
             raise DomainError(ErrorCode.CONFIG, "缺少 MAS_MCP_URL")
         headers = {
@@ -20,6 +26,8 @@ class MasMcpCaseSource:
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.key}",
         }
+        if runtime_session_id:
+            headers["X-Hw-Agentarts-Session-Id"] = runtime_session_id
         if mcp_session_id:
             headers["Mcp-Session-Id"] = mcp_session_id
         async with httpx.AsyncClient(timeout=httpx.Timeout(1800, connect=15), trust_env=False) as client:
@@ -66,12 +74,20 @@ class MasMcpCaseSource:
             raise DomainError(ErrorCode.EXTERNAL, "MCP JSON-RPC 调用失败")
         return message["result"]
 
-    async def status(self, case_id: str, mcp_session_id: str | None = None) -> str | None:
-        record = await self.call("get_case_status", {"case_id": case_id}, mcp_session_id)
+    async def status(
+        self, case_id: str, mcp_session_id: str | None = None, runtime_session_id: str | None = None
+    ) -> str | None:
+        record = await self.call(
+            "get_case_status", {"case_id": case_id}, mcp_session_id, runtime_session_id
+        )
         return record["status"] if record["found"] else None
 
-    async def result(self, case_id: str, mcp_session_id: str | None = None) -> CaseSnapshot:
-        record = await self.call("get_case_result", {"case_id": case_id}, mcp_session_id)
+    async def result(
+        self, case_id: str, mcp_session_id: str | None = None, runtime_session_id: str | None = None
+    ) -> CaseSnapshot:
+        record = await self.call(
+            "get_case_result", {"case_id": case_id}, mcp_session_id, runtime_session_id
+        )
         return normalize(case_id, record["result"])
 
 

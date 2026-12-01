@@ -13,6 +13,7 @@ from .span_builder import case_spans
 CASE = re.compile(r"\bER-[0-9A-F]{10}\b")
 CASE_COMMAND = re.compile(r"(?:^|[\s/])er_case\.py['\"]?\s+run(?:\s|$)")
 SESSION = re.compile(r"[!-~]{1,256}")
+RUNTIME_SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def is_case_tool(name: str, arguments: Row) -> bool:
@@ -20,7 +21,7 @@ def is_case_tool(name: str, arguments: Row) -> bool:
     return name == "bash" and isinstance(command, str) and CASE_COMMAND.search(command) is not None
 
 
-def case_header(result: str) -> tuple[str, str | None] | None:
+def case_header(result: str) -> tuple[str, str | None, str | None] | None:
     # The rest of bash stdout can be truncated; only its compact first line is authoritative.
     try:
         row = json.loads(result.partition("\n")[0])
@@ -31,7 +32,12 @@ def case_header(result: str) -> tuple[str, str | None] | None:
     case, session = row.get("case_id"), row.get("mcp_session_id")
     if not isinstance(case, str) or not CASE.fullmatch(case):
         return None
-    return case, session if isinstance(session, str) and SESSION.fullmatch(session) else None
+    runtime = row.get("runtime_session_id")
+    return (
+        case,
+        session if isinstance(session, str) and SESSION.fullmatch(session) else None,
+        runtime if isinstance(runtime, str) and RUNTIME_SESSION.fullmatch(runtime) else None,
+    )
 
 
 def detect_cases(packets: list[tuple[str, Row]]) -> dict[str, str]:
@@ -96,6 +102,7 @@ class CaseFetch:
         for item in rows:
             cid = item["case_id"]
             session = item["mcp_session_id"]
+            runtime = item["runtime_session_id"]
             if item["fetch_status"] in ("fetched", "unreachable"):
                 continue
             await self.repo.write(
@@ -108,7 +115,7 @@ class CaseFetch:
                 deadline = monotonic() + self.max_s
                 delays = iter(self.retry)
                 while True:
-                    status = await self.source.status(cid, session)
+                    status = await self.source.status(cid, session, runtime)
                     if status == "completed":
                         break
                     if status is None and (delay := next(delays, None)) is not None:
@@ -121,7 +128,7 @@ class CaseFetch:
                             if status is None
                             else f"案例状态：{status}（未在期限内完成）"
                         )
-                snapshot = await self.source.result(cid, session)
+                snapshot = await self.source.result(cid, session, runtime)
                 detected = next(
                     e
                     for e in reversed(history)

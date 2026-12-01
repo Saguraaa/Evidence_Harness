@@ -5,13 +5,16 @@ from harness.tests.fixtures import invoke_chat_official as official
 
 def test_detection_prefers_paired_bash_and_reads_truncated_output() -> None:
     cid = "ER-0A1B2C3D4E"
-    report = '{"case_id":"ER-0A1B2C3D4E","mcp_session_id":"session-1"}\n' + "x" * 9000
+    report = (
+        '{"case_id":"ER-0A1B2C3D4E","mcp_session_id":"session-1","runtime_session_id":"erc-fixture"}\n'
+        + "x" * 9000
+    )
     call = official.tool_call(
         "s", "r", "bash", "t1", {"command": "python3 '/skill/er_case.py' run --question q"}
     )
     result = official.tool_result("s", "r", "bash", "t1", report)
     assert len(result["result"]) == official.RESULT_MAX
-    assert case_header(result["result"]) == (cid, "session-1")
+    assert case_header(result["result"]) == (cid, "session-1", "erc-fixture")
     assert detect_cases([("chat.tool_call", call), ("chat.tool_result", result)]) == {cid: "tool_result"}
     assert detect_cases([("chat.tool_result", result)]) == {cid: "text"}
     call["tool_call"]["arguments"]["command"] = "echo example"
@@ -53,6 +56,7 @@ def test_mcp_fetch_uses_only_bearer_and_reuses_session(monkeypatch) -> None:
         seen.append(p["method"])
         assert request.headers["Authorization"] == "Bearer test-key"
         assert "X-API-Key" not in request.headers
+        assert request.headers["X-Hw-Agentarts-Session-Id"] == "erc-fixture"
         assert request.headers["Mcp-Session-Id"] == "skill-session"
         if "id" not in p:
             return httpx.Response(202)
@@ -65,5 +69,5 @@ def test_mcp_fetch_uses_only_bearer_and_reuses_session(monkeypatch) -> None:
         httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(handle), **kw)
     )
     source = MasMcpCaseSource("http://127.0.0.1/mcp", "test-key")
-    assert asyncio.run(source.status("ER-0123456789", "skill-session")) == "completed"
+    assert asyncio.run(source.status("ER-0123456789", "skill-session", "erc-fixture")) == "completed"
     assert seen == ["initialize", "notifications/initialized", "tools/call"]

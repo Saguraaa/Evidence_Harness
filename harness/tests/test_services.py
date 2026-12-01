@@ -20,11 +20,15 @@ class CaseFake:
         self.status_calls = 0
         self.result_calls = 0
 
-    async def status(self, case_id: str, mcp_session_id: str | None = None) -> str | None:
+    async def status(
+        self, case_id: str, mcp_session_id: str | None = None, runtime_session_id: str | None = None
+    ) -> str | None:
         self.status_calls += 1
         return next(self.states)
 
-    async def result(self, case_id: str, mcp_session_id: str | None = None) -> CaseSnapshot:
+    async def result(
+        self, case_id: str, mcp_session_id: str | None = None, runtime_session_id: str | None = None
+    ) -> CaseSnapshot:
         self.result_calls += 1
         return CaseSnapshot(
             case_id=case_id,

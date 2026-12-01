@@ -241,11 +241,13 @@ Evidence_Harness/
 - 子 Agent 发起追问：记录下来，交给用户。
 
 **6.4 补充实测（待云端批准）**：
-- 使用客户端指定的 `Mcp-Session-Id` 发送初始化及后续请求，记录状态、响应会话头以及复用该 ID 后案例能否查回；不预设平台接受该 ID 或保证亲和性。
+- 先做无模型路由对照：`get_server_info` 带同一 `X-Hw-Agentarts-Session-Id`（S1）两次、S2 一次、无会话头两次；记录 HTTP、实例 ID、启动时间和运行数。S1 两次命中同一实例且 S2 与之不同才开始案例；无头结果如实记录。`Mcp-Session-Id` 仅复用服务返回的值。
 - 用 `start_case` 启动一个可观察的案例，拿到 `case_id` 后整整 5 分钟不发送轮询，再用同一 MCP 会话查状态和事件时间戳，确认后台是否继续执行；记录终态或中断原因。
 
 **§6.3 前置实现**：
-- `er_case.py` 第一行同时输出 `case_id` 和 `mcp_session_id`；`wait/status/result/evidence/trace` 支持 `--mcp-session`，将该 ID 作为 `Mcp-Session-Id` 发送。Harness 从 bash 工具结果第一行读取并保存该 ID，拉取该案例时复用该请求头，以利用平台微虚拟机亲和性（是否支持由 §6.4 实测）。此 ID 与子 Agent InvokeChat 会话 ID 无关。
+- `er_case.py run` 在初始化前生成 `erc-<uuid>`，整个案例复用 `X-Hw-Agentarts-Session-Id`。首行输出 `case_id`、`runtime_session_id` 和可空的 `mcp_session_id`。查询子命令需传 `--runtime-session`，仅在平台返回 MCP 会话时另传 `--mcp-session`。Harness 持久化并转发两个字段；它们与子 Agent InvokeChat 会话 ID 无关。
+- 按《托管与运行智能体》的会话管理，当前 SQLite 仅在该会话沙箱中可见；默认空闲约 15 分钟后会话结束，Harness 必须在窗口内取回结果。长期持久化另行评估会话存储、SFS Turbo 或 RDS。
+- `GET /ping` 返回 HTTP 200，按 runner 是否有运行中案例回答 `HealthyBusy` 或 `Healthy`；`get_server_info` 只返回实例标记、启动时间和运行中案例数。静默测试期间优先用已有的平台探测观测 Busy，不发送额外业务请求；无法观察则明确记录，不以诊断工具代替 `/ping` 实测。
 - 超过 60 秒仍未被认领的 `queued` 案例标记为 `interrupted`，并测试与 worker 认领之间的竞态。
 
 **6.4 凭据问题**：云端运行时需要能签名的凭据。先查运行时有没有委托或临时凭证的机制（文档里提到 `agentIdentity::getResourceSts`）：

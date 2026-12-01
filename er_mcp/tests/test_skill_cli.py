@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,7 @@ def test_skill_run_status_result_session_and_auth() -> None:
                     self.headers.get("Authorization"),
                     self.headers.get("X-API-Key"),
                     self.headers.get("Mcp-Session-Id"),
+                    self.headers.get("X-Hw-Agentarts-Session-Id"),
                 )
             )
             if "id" not in p:
@@ -88,6 +90,8 @@ def test_skill_run_status_result_session_and_auth() -> None:
             assert output.startswith(f'{{"tool":"run_eviroute_case","case_id":"{CASE}"')
             first, terminal, report = output.split("\n", 2)
             summary = json.loads(first)
+            runtime = summary["runtime_session_id"]
+            assert re.fullmatch(r"erc-[0-9a-f]{32}", runtime)
             assert summary["status"] == "running"
             assert summary["mcp_session_id"] == "fixture-session"
             assert json.loads(terminal)["status"] == "completed"
@@ -97,9 +101,19 @@ def test_skill_run_status_result_session_and_auth() -> None:
             for cmd in ("status", "result", "trace", "evidence", "wait"):
                 mark = len(seen)
                 args = ("--evidence-id", "E1") if cmd == "evidence" else ()
-                cli(cmd, "--case-id", CASE, "--mcp-session", "fixture-session", *args)
+                cli(
+                    cmd,
+                    "--case-id",
+                    CASE,
+                    "--runtime-session",
+                    runtime,
+                    "--mcp-session",
+                    "fixture-session",
+                    *args,
+                )
                 assert all(m[4] == "fixture-session" for m in seen[mark:])
             assert seen[0][4] is None
+            assert all(m[5] == runtime for m in seen)
             assert all(
                 m[2:4] == ("Bearer local-test-key", None) and m[4] == "fixture-session" for m in seen[1:]
             )
@@ -114,7 +128,7 @@ def test_skill_without_config_exits_two(tmp_path: Path) -> None:
     script.write_bytes(SCRIPT.read_bytes())
     env = {k: v for k, v in os.environ.items() if k not in ("ER_MCP_URL", "ER_MCP_API_KEY")}
     result = subprocess.run(
-        [sys.executable, script, "status", "--case-id", CASE],
+        [sys.executable, script, "status", "--case-id", CASE, "--runtime-session", "erc-fixture"],
         env=env,
         capture_output=True,
         check=False,

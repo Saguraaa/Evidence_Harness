@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from threading import Event, Lock, Thread
 from time import monotonic, time
 from typing import Any
@@ -97,11 +98,16 @@ class CaseRunner:
         self.agent_factory = agent_factory
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="er-case")
         self.owner = uuid4().hex
+        self.started_at = datetime.now(UTC).isoformat(timespec="milliseconds")
         self.active: set[str] = set()
         self.lock = Lock()
         self.closed = Event()
         self.heartbeat = Thread(target=self._renew, name="er-case-lease", daemon=True)
         self.heartbeat.start()
+
+    def running_count(self) -> int:
+        with self.lock:
+            return len(self.active)
 
     def submit(self, task: ResearchTask) -> None:
         self.pool.submit(self._run, task)

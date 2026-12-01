@@ -60,7 +60,7 @@ Agent01 勾选一个自建 Skill `evidenceroute`，并开启内置工具 `bash`�
 2. 托管可用后，用户在本机 `.env` 填写外部完整 `/mcp` 地址（`MAS_MCP_URL`）和平台 API Key（`MAS_MCP_API_KEY`）。
 3. **本机连通性验证**：阶段 B 完成前用只读取本机 `.env` 的临时探针发送 `Authorization: Bearer`，不输出 Key，不用旧 Harness 认证路径：
    - [ ] `initialize` 返回正常；
-   - [ ] `tools/list` 列出八个工具；
+   - [ ] `tools/list` 列出九个工具（含只读 `get_server_info`）；
    - [ ] 查一个不存在的 `case_id`，`get_case_status` 返回 `found:false`；
    - [ ] 不带 `Authorization` 的请求被平台拒绝（401 或 403）；
    - [ ] 记录平台是否返回 `Mcp-Session-Id`，以及 `Authorization` 是否透传（如可判定）；
@@ -138,7 +138,7 @@ skills/evidenceroute/
   - 同时兼容 JSON 和 SSE 两种响应格式，只解析 JSON-RPC 的 result；
   - 优先读 `structuredContent`，没有就读 `content[0].text`；
   - 超时：连接 15 秒，读取 900 秒。
-  - `run` 的执行方式（er_mcp 版）：调用 `start_case` 拿到 case_id，**立刻打印第一行**（`status` 为 `running`），然后循环调用 `wait_case`，直到案例结束或累计等满 840 秒。案例结束时，用 `get_case_result` 拿完整结果，再打印一遍第一行摘要和完整结果。没跑完就以退出码 0 结束，第一行的 `status` 为 `running`。SKILL.md 里要写明：看到 `running` 时，用 `er_case.py wait --case-id <id>` 继续等，**不要重新发起 run**。
+  - `run` 的执行方式（er_mcp 版）：调用 `start_case` 拿到 case_id，**立刻打印第一行**（`status` 为 `running`），然后循环调用 `wait_case`，直到案例结束或累计等满 840 秒。案例结束时，用 `get_case_result` 拿完整结果，再打印一遍第一行摘要和完整结果。没跑完就以退出码 0 结束，第一行的 `status` 为 `running`。SKILL.md 里要写明：看到 `running` 时，用 `er_case.py wait --case-id <id> --runtime-session <runtime_session_id>` 继续等，**不要重新发起 run**。
 - 输出：
   - **第一行**是一个紧凑的 JSON：`{"tool": "<MAS工具名>", "case_id": ..., "status": ..., "decision": ..., "summary": <截断到 300 字>, "evidence_ids_used": [...]}`。
   - `run` 子命令的第一行**必须以 `{"tool":"run_eviroute_case","case_id":"ER-…"` 开头**，保证截断后还能识别。
@@ -229,9 +229,9 @@ skills/evidenceroute/
 
 ## MCP 会话与排队超时
 
-- [x] `er_case.py` 首行输出 `case_id` 与 `mcp_session_id`（服务未返回时为 `null`）；`wait/status/result/evidence/trace --mcp-session` 复用该 ID。Harness 从 bash 结果首行读取该值，拉案例时发送 `Mcp-Session-Id`。目标是复用平台微虚拟机；实际行为待验证。
+- [x] `er_case.py run` 生成并全程发送 `X-Hw-Agentarts-Session-Id`；首行输出 `case_id`、`runtime_session_id` 和可空的 `mcp_session_id`。后续查询必须通过 `--runtime-session` 复用运行时会话；仅在平台实际返回 `Mcp-Session-Id` 时另外传 `--mcp-session`。Harness 从配对 bash 结果首行取值、保存并转发。
 - [x] MCP 将超过 60 秒未被认领的 `queued` 案例标为 `interrupted`。
-- [ ] §6.4 实测平台是否接受客户端指定的 `Mcp-Session-Id`，以及 `start_case` 后不轮询 5 分钟时后台是否继续执行。实测结果分别入联调记录。
+- [ ] §6.4 用 `get_server_info` 对比 S1/S2/无 `X-Hw-Agentarts-Session-Id` 的实例归属，以及 `start_case` 后不轮询 5 分钟时后台是否继续执行。实测结果分别入联调记录。
 
 ## 8. 必须停下来问用户的情况
 

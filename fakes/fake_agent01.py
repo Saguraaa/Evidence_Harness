@@ -250,13 +250,14 @@ def create_app(settings: Settings) -> FastAPI:
                     return
                 if tool_id == case_tool_id:
                     header, _, tail = result.partition("\n")
+                    first = json.loads(header)
                     terminal, _, payload = tail.partition("\n")
                     envelope = (
                         json.loads(payload)
                         if payload and json.loads(terminal)["status"] == "completed"
                         else {}
                     )
-                    case_result = envelope.get("result") or json.loads(header)
+                    case_result = envelope.get("result") or first
                     case_result.setdefault("decision", "待完成")
                 if show:
                     yield emit(official.tool_result(session, request_id, name, tool_id, result))

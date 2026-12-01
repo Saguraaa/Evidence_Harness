@@ -14,8 +14,12 @@ class Agent01Client(Protocol):
 
 
 class CaseDataSource(Protocol):
-    async def status(self, case_id: str, mcp_session_id: str | None = None) -> str | None: ...
-    async def result(self, case_id: str, mcp_session_id: str | None = None) -> CaseSnapshot: ...
+    async def status(
+        self, case_id: str, mcp_session_id: str | None = None, runtime_session_id: str | None = None
+    ) -> str | None: ...
+    async def result(
+        self, case_id: str, mcp_session_id: str | None = None, runtime_session_id: str | None = None
+    ) -> CaseSnapshot: ...
 
 
 class FolderPicker(Protocol):

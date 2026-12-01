@@ -32,10 +32,10 @@ class SQLiteRepo:
                 if sql == "migration":
                     db.execute("PRAGMA journal_mode=WAL")
                     db.executescript(SCHEMA)
-                    if "mcp_session_id" not in {
-                        r[1] for r in db.execute("PRAGMA table_info(run_cases)")
-                    }:
-                        db.execute("ALTER TABLE run_cases ADD COLUMN mcp_session_id TEXT")
+                    columns = {r[1] for r in db.execute("PRAGMA table_info(run_cases)")}
+                    for field in ("mcp_session_id", "runtime_session_id"):
+                        if field not in columns:
+                            db.execute(f"ALTER TABLE run_cases ADD COLUMN {field} TEXT")
                 elif sql:
                     return [dict(r) for r in db.execute(sql, args)]
                 else:

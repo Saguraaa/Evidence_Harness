@@ -259,3 +259,11 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 本地改造按批准提前，未部署、未打包上传、未发布。无凭据 Skill CLI、Bearer 与 `Mcp-Session-Id` 转发、配对 bash 结果首行识别、排队超时，以及模拟 Agent01 执行真实 Skill 子进程的链路已完成。
 
 §6.0 离线复验通过：Python 78 项（含 MAS 一致性、Skill CLI JSON/SSE、会话复用和无凭据错误、Bearer、排队超时），Ruff、mypy、模拟端到端测试（新版 er_mcp + mock 子 Agent）、Prettier、前端 73 项及生产构建通过。原 MAS 哈希与联调前一致。真实 §6.3 尚未启动；待本地提交说明确认后，由用户在自己的终端运行服务。真实 Agent01 Skill 仍在 §6.5 验证。
+
+### §6.4 会话路由与健康检查修订（2026-12-01）
+
+| 检查项 | 实测结果 | 判定 |
+|---|---|---|
+| §6.0 离线复验 | Python 86 项、前端 73 项；Ruff、mypy（37 个源文件）、Prettier、生产构建、模拟端到端及原 MAS 哈希比对通过。测试覆盖 GET `/ping` 忙闲、实例信息、Skill 与 Harness 请求头。 | 通过；仅本地，不代表平台路由已验证 |
+| 新版 ARM64 镜像 | 构建命令未能连接 Docker Desktop Linux 引擎（本机命名管道不存在）。 | 待 Docker 启动后重新构建及断网容器冒烟；未推送、未部署或发云端请求 |
+| 新版 ARM64 镜像复验 | Docker Desktop 启动后，本地 `er-mcp:session-arm64-local` 构建成功，架构 `linux/arm64`，镜像清单摘要 `sha256:a3b283bca81df582cdf30df949054ba4d85fee2672ee08a78a4ed67c1d4a7861`。断网容器通过 `/health`、`GET /ping`（Healthy）、MCP 初始化、9 个工具、`get_server_info` 返回稳定实例、未知案例 `found:false`、模拟案例和完整结果取回。 | 本地通过；未推送、未更新运行时或发云端请求 |

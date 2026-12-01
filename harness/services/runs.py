@@ -459,8 +459,8 @@ class Runs:
                 anchor, placeholder = turn.associations.get(cid, (None, None))
                 header = case_header(anchor.data["output"]) if anchor else None
                 stmt = (
-                    "INSERT INTO run_cases(run_id,case_id,detected_by,fetch_status,mcp_session_id) VALUES (?,?,?,'pending',?) ON CONFLICT(run_id,case_id) DO UPDATE SET detected_by=excluded.detected_by,mcp_session_id=excluded.mcp_session_id",
-                    (run_id, cid, method, header[1] if header else None),
+                    "INSERT INTO run_cases(run_id,case_id,detected_by,fetch_status,mcp_session_id,runtime_session_id) VALUES (?,?,?,'pending',?,?) ON CONFLICT(run_id,case_id) DO UPDATE SET detected_by=excluded.detected_by,mcp_session_id=excluded.mcp_session_id,runtime_session_id=excluded.runtime_session_id",
+                    (run_id, cid, method, *(header[1:] if header else (None, None))),
                 )
                 await self.repo.emit(
                     event(

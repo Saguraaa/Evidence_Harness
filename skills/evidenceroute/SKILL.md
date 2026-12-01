@@ -10,6 +10,6 @@ allowed-tools: bash
 - `wait --case-id <编号>`：继续等，最多 840 秒。
 - `status --case-id <编号>`、`result --case-id <编号>`、`trace --case-id <编号>`。
 - `evidence --case-id <编号> --evidence-id <证据编号>`。
-- 以上查询均可加 `--mcp-session <会话ID>`：复用首行的非空 `mcp_session_id`。
+- 以上查询必须加 `--runtime-session <运行时会话ID>`（使用 `run` 首行的 `runtime_session_id`）。只有首行的 `mcp_session_id` 非空时才另外加 `--mcp-session <会话ID>`。
 
 第一行是摘要 JSON，之后是完整结果。`run` 会立即输出案例编号；若最后仍是 `running`，用 `wait` 接着等，不要重新 `run`。回答须保留 `case_id`，原样呈现 `decision`、`claims`、`evidence_id` 和 `unresolved_questions`，不把未核验内容说成已核验，不编造来源。退出码非 0 时如实转述 stderr 的错误类别，不模拟分析结果。

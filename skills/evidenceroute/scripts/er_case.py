@@ -9,6 +9,7 @@ from os import environ
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 TERMINAL = {"completed", "failed", "interrupted"}
 TOOLS = {
@@ -33,7 +34,7 @@ def session_id(value):
 
 
 class Client:
-    def __init__(self, url, key, session):
+    def __init__(self, url, key, session, runtime_session=None):
         self.url = urlsplit(url)
         if (
             self.url.scheme not in ("http", "https")
@@ -43,6 +44,9 @@ class Client:
             or self.url.fragment
         ):
             raise Failure(2, "config", "Invalid MCP URL")
+        if runtime_session is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", runtime_session):
+            raise Failure(2, "config", "Invalid runtime session ID")
+        self.runtime_session = runtime_session
         self.key, self.session, self.serial = key, session_id(session), 0
 
     def rpc(self, method, params, *, notify=False, deadline=None):
@@ -55,6 +59,8 @@ class Client:
             "Accept": "application/json, text/event-stream",
             "Authorization": f"Bearer {self.key}",
         }
+        if self.runtime_session:
+            headers["X-Hw-Agentarts-Session-Id"] = self.runtime_session
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         remaining = lambda: 900 if deadline is None else max(0.001, deadline - monotonic())
@@ -185,6 +191,7 @@ def summary(client, tool, cid, status, report=None):
             "case_id": cid,
             "status": status,
             "mcp_session_id": client.session,
+            "runtime_session_id": client.runtime_session,
             "decision": report.get("decision"),
             "summary": str(report.get("summary") or "")[:300],
             "evidence_ids_used": report.get("evidence_ids_used", []),
@@ -240,13 +247,15 @@ def main():
     for command in TOOLS.keys() - {"run"}:
         sub = commands.add_parser(command)
         sub.add_argument("--case-id", required=True)
-        sub.add_argument("--mcp-session")
+        sub.add_argument("--runtime-session", required=True)
+        sub.add_argument("--mcp-session", help="Optional server-issued MCP session ID")
         if command == "evidence":
             sub.add_argument("--evidence-id", required=True)
     options = vars(parser.parse_args())
     command = options.pop("command")
     tool = TOOLS[command]
-    client = Client(*config(), options.pop("mcp_session", None))
+    runtime_session = f"erc-{uuid4().hex}" if command == "run" else options.pop("runtime_session")
+    client = Client(*config(), options.pop("mcp_session", None), runtime_session)
     client.initialize()
     args = {k: v for k, v in options.items() if v is not None}
     if command == "run":

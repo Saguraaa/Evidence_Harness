@@ -55,7 +55,16 @@ def build_tools(service: CaseService) -> dict[str, Tool]:
     def run(run_token: str | None = None, **task: Any) -> dict[str, Any]:
         return service.run_sync(task, run_token)
 
+    def get_server_info() -> dict[str, Any]:
+        runner = service.runner
+        return {
+            "instance_id": runner.owner,
+            "started_at": runner.started_at,
+            "running_cases": runner.running_count(),
+        }
+
     return {
+        "get_server_info": Tool(Inputs, "Inspect runtime instance and active cases.", get_server_info),
         "run_eviroute_case": Tool(TaskInput, "运行科研证据决策流程并返回报告。", run),
         "get_case_status": Tool(CaseInput, "查询科研任务状态。", service.get_status),
         "get_case_result": Tool(CaseInput, "获取科研分析完整结果。", service.get_result),

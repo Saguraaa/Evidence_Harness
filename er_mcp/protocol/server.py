@@ -25,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         selected = settings if settings is not None else Settings()
         container = await run_in_threadpool(Container, selected)
         app.state.api_key = selected.er_mcp_api_key.get_secret_value()
+        app.state.runner = container.runner
         app.state.tools = build_tools(container.cases)
         try:
             yield
@@ -36,6 +37,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/ping")
+    async def ping(request: Request) -> dict[str, str]:
+        return {"status": "HealthyBusy" if request.app.state.runner.running_count() else "Healthy"}
 
     @app.post("/mcp")
     async def mcp(request: Request) -> Response:
