@@ -48,3 +48,5 @@
 2026-12-03：E.4 按官方 InvokeChat 实测将 tool_call.arguments 统一为编码 JSON 对象的字符串。Harness 事件处理与案例识别用同一解码规则，fixture 和模拟端同步，不接受旧对象格式。大输出仅留存了形状和偏移，未保留转义与分隔符；不猜包装、不扫描任意正文提取会话 ID，待取得脱敏模板后修订结果侧。
 
 2026-12-03：E.4 取得官方大输出模板后，仅从成功的 bash 大输出包装中解析预览第一行的启动回执；不接受裸 JSON、不扫描说明文字猜路由、不读取平台输出文件。fixture 与模拟 Agent01 同步。短输出和失败包装仍未实测。
+
+2026-12-03：复用平台 KB-01，采用 Agent02 → 独立检索 Skill → 低代码知识检索工作流，而非迁移论文或修改 Managed Agent 接口。一次已批准实测返回 HTTP 200、workflow_finished.status.desc=succeeded，结构化数组位于 data.outputs.user_fields.output_list；命中 MetaGPT 五角色原文且带文件和知识库标识。新增标准库脚本严格读取该结构，不解析 responseContent 的展示字符串，不自动重试或跟随重定向；只接 KB-01，其他四库另行验证。保留原文与来源字段，检索结果恒为 unverified，score 不映射为证据质量；页码、URL、study_id 不猜造。此次仅本地源码、说明和离线测试，不放宽 EXPECTED_FIELDS，不改原 MAS、Agent02 配置或核验流程，不打包凭据或发布。云端环境变量注入及 Agent04 对非空候选证据的实际核验能力尚未验证。
