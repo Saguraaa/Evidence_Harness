@@ -14,7 +14,7 @@ from harness.ports import Agent01Client, DomainError, Repo, Row, Statement
 from harness.settings import Settings
 
 from .case_fetch import CaseFetch, case_header, detect_cases, is_case_tool
-from .common import MalformedEvent, event, ident, need, one
+from .common import MalformedEvent, event, ident, need, one, tool_arguments
 from .span_builder import millis
 
 LOG = logging.getLogger("harness")
@@ -339,7 +339,12 @@ class Runs:
             elif kind == EventType.TOOL_CALL:
                 call = need(row, dict, "tool_call")
                 label = need(call, str, "name")
-                arguments = need(call, dict, "arguments")
+                # Keep the wire payload string-shaped, but redact its decoded fields before storage.
+                data["payload"] = {**row, "tool_call": {**call, "arguments": "[invalid]"}}
+                arguments = tool_arguments(call)
+                data["payload"]["tool_call"]["arguments"] = json.dumps(
+                    redact(arguments), ensure_ascii=False
+                )
                 tool_id = tool_ref(call)
                 if tool_id is None:
                     problem = "缺少 tool_call_id，无法配对"

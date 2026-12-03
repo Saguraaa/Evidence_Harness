@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 from ulid import ULID
@@ -21,6 +22,17 @@ def need(row: Row, kind: type | tuple[type, ...], *path: str) -> Any:
     if not isinstance(value, kind):
         raise MalformedEvent(f"字段 {'.'.join(path)} 类型错误")
     return value
+
+
+def tool_arguments(call: Row) -> Row:
+    raw = need(call, str, "arguments")
+    try:
+        args = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise MalformedEvent("tool_call.arguments 不是 JSON 对象字符串") from None
+    if not isinstance(args, dict):
+        raise MalformedEvent("tool_call.arguments 解码后不是对象")
+    return args
 
 
 def ident(prefix: str) -> str:

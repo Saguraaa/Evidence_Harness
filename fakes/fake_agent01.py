@@ -218,7 +218,7 @@ def create_app(settings: Settings) -> FastAPI:
                 (
                     "bash",
                     case_tool_id,
-                    {"command": command, "timeout": 900},
+                    {"command": command, "description": "启动科研案例", "timeout": 900},
                     mcp(settings.fake_mcp_url, argv),
                 )
             ]
@@ -270,7 +270,10 @@ def create_app(settings: Settings) -> FastAPI:
                         case_result = envelope.get("result") or first
                         case_result.setdefault("decision", "待完成")
                     if show:
-                        yield emit(official.tool_result(session, request_id, name, tool_id, result))
+                        wire = (
+                            official.persisted_bash_result(result) if tool_id == case_tool_id else result
+                        )
+                        yield emit(official.tool_result(session, request_id, name, tool_id, wire))
             finally:
                 for task in tasks:
                     if not task.done():

@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import json
 import re
@@ -6,7 +7,7 @@ from time import monotonic
 from contracts import EventType, Span, iso, now
 from harness.ports import CaseDataSource, Repo, Row, Statement
 
-from .common import event
+from .common import MalformedEvent, event, tool_arguments
 from .graph import build, merge, persist
 from .span_builder import case_spans
 
@@ -21,23 +22,44 @@ def is_case_tool(name: str, arguments: Row) -> bool:
     return name == "bash" and isinstance(command, str) and CASE_COMMAND.search(command) is not None
 
 
-def case_header(result: str) -> tuple[str, str | None, str | None] | None:
-    # The rest of bash stdout can be truncated; only its compact first line is authoritative.
+# Only accept a quoted string literal in the observed successful bash envelope.
+_CONTENT = re.compile(
+    r"success=True data=\{'content': ('(?:[^'\\\r\n]|\\.)*'|\"(?:[^\"\\\r\n]|\\.)*\")\} error=None"
+)
+_PREVIEW = re.compile(
+    r"<persisted-output>\nOutput too large \([0-9]+(?:\.[0-9]+)?KB\)\. Full output saved to: [^\n]+\n\n"
+    r"Preview \(first 2KB\):\n([^\n]+)\n"
+)
+
+
+def case_header(result: str) -> tuple[str, str | None, str] | None:
+    if len(result) > 32_768 or not (wire := _CONTENT.fullmatch(result)):
+        return None
     try:
-        row = json.loads(result.partition("\n")[0])
-    except ValueError:
+        content = ast.literal_eval(wire[1])
+        if not content.endswith("\n...\n</persisted-output>") or not (
+            preview := _PREVIEW.match(content)
+        ):
+            return None
+        row = json.loads(preview[1])
+    except (ValueError, SyntaxError, RecursionError):
         return None
-    if not isinstance(row, dict):
+    if (
+        not isinstance(row, dict)
+        or row.get("tool") != "run_eviroute_case"
+        or row.get("status") != "running"
+    ):
         return None
-    case, session = row.get("case_id"), row.get("mcp_session_id")
+    case, runtime, session = row.get("case_id"), row.get("runtime_session_id"), row.get("mcp_session_id")
     if not isinstance(case, str) or not CASE.fullmatch(case):
         return None
-    runtime = row.get("runtime_session_id")
-    return (
-        case,
-        session if isinstance(session, str) and SESSION.fullmatch(session) else None,
-        runtime if isinstance(runtime, str) and RUNTIME_SESSION.fullmatch(runtime) else None,
-    )
+    if not isinstance(runtime, str) or not RUNTIME_SESSION.fullmatch(runtime):
+        return None
+    if "mcp_session_id" not in row or (
+        session is not None and (not isinstance(session, str) or not SESSION.fullmatch(session))
+    ):
+        return None
+    return case, session, runtime
 
 
 def detect_cases(packets: list[tuple[str, Row]]) -> dict[str, str]:
@@ -48,8 +70,12 @@ def detect_cases(packets: list[tuple[str, Row]]) -> dict[str, str]:
         if kind == EventType.TOOL_CALL:
             call = row.get("tool_call")
             if isinstance(call, dict):
-                ident, args = call.get("tool_call_id"), call.get("arguments")
-                if isinstance(ident, str) and isinstance(args, dict):
+                ident = call.get("tool_call_id")
+                try:
+                    args = tool_arguments(call)
+                except MalformedEvent:
+                    continue
+                if isinstance(ident, str):
                     tools.setdefault(ident, is_case_tool(call.get("name", ""), args))
         elif kind == EventType.TOOL_RESULT:
             result = row["result"]

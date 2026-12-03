@@ -84,7 +84,14 @@ async def main(mcp: str, agent: str) -> None:
                     assert fetched["span"]["relation"] == "inferred"
                     assert not any(e["type"] == EventType.TOOL_CALL for e in view["events"])
                 else:
-                    # 截断到 4096 字的 tool_result 仍应按键名识别为观测到的关联。
+                    # A wrapped preview still anchors the case and preserves its runtime route.
+                    (route,) = await c.repo.query(
+                        "SELECT runtime_session_id, detected_by FROM run_cases WHERE run_id=? AND case_id=?",
+                        (run, fetched["snapshot"]["case_id"]),
+                    )
+                    assert route["detected_by"] == "tool_result" and route[
+                        "runtime_session_id"
+                    ].startswith("erc-")
                     assert fetched["span"]["relation"] == "observed"
                     anchor = next(s for s in tool_spans(view["events"]) if s["data"].get("case_tool"))
                     assert anchor["label"] == "bash"

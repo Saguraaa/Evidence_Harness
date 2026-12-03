@@ -329,3 +329,9 @@ npm --prefix web run format:check ; npm --prefix web test ; npm --prefix web run
 #### 待决事项：Agent02 知识库与证据可追溯性（联调后决定）
 
 Agent02 尚未挂知识库。真实案例可能没有证据条目，或只有模型提供、未能追溯到原文的线索；Agent04 在缺少可追溯原文时也无法核验。演示时预期多为「证据不足」或「需要人工复核」，不把链路通过当作证据已经核验。可选方向：如实演示；给 Agent02 增加学术搜索 Skill；或在本地补查论文（原 E1/E2 精简版）。由用户在联调完成后决定，本阶段不实施。
+
+| E.4 形状初核（Playground） | `run` 参数含 command、description、timeout；结果显示 65KB 输出包装在 `<persisted-output>`，仅展示前 2KB；预览内启动 JSON 首行完整且有终态摘要，但整个工具内容的第一行不是 JSON。后续 bash 无法读取该次包装所指文件，不推断通用存储机制。 | 与当前 Harness 首行解析假设存在风险；控制台展示并非官方 InvokeChat SSE 帧。待核实同轮原始工具调用与结果事件，不按展示文本加回退。 |
+| E.4 官方 InvokeChat 大输出形状探测（2026-12-03） | 一次请求，HTTP 200，5.72 秒，1 次 bash 调用及 1 次按调用 ID 配对的结果。两帧均有 event 行。`tool_call.arguments` 是 JSON 字符串，解码后 command、description 均为字符串，与指定的无敏感测试命令一致。`result` 是 2214 字符的字符串：包装起始标签偏移 31、预览标签偏移 152、开头标记偏移 174、结尾标记未出现。未保存原文或会话 ID。 | 已确认官方事件中也有大输出预览包装，不能把 result 首行直接当作脚本摘要。本次未调用 Skill、MCP 或子 Agent，不是原案例的帧回放；未采集前缀字面格式。生产、fixture、模拟端的合同对齐尚待处理。 |
+| E.4 本地参数合同对齐 | Harness、fixture、模拟 Agent01 已按官方实测同步工具参数，专项用例先失败后通过；完整 Python 离线测试 91 项通过。 | 参数侧通过；结果包装侧仍缺精确模板，未提交、未进入阶段 F。 |
+| E.4 官方大输出包装模板复验 | 获批后仅一次 InvokeChat：HTTP 200、7.64 秒，单个 bash 调用与结果匹配。生成虚构启动回执及填充文本，不运行 Skill、不访问 MCP。result 字符串实测 2216 字符，外层为 `success=True data={…} error=None`；content 内含 persisted-output 包装，预览标题后是转义换行及完整虚构 JSON 首行，末尾测试标记未进入预览。模板文件 `.local/live/e4-wrapper-template.json` 仅保留脱敏结构。 | 大输出样本采集通过；未验证短输出或错误包装，尚未据此修改结果解析或进入阶段 F。 |
+| E.4 大输出解析离线复验（2026-12-03） | Harness、fixture 和模拟 Agent01 已按官方大输出模板对齐；离线端到端确认案例来自配对的 bash 工具结果，运行时会话标识已入库。Python 92 项、前端 73 项、格式、lint、类型检查、生产构建及离线 E2E 通过，MAS 文件哈希与基线一致。 | 已验证成功的大输出路径；短输出和失败包装未验证，不作兼容。未重开真实案例，未进入 F。 |

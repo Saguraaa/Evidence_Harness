@@ -93,7 +93,7 @@ def tool_call(
         "tool_call": {
             "name": name,
             "tool_call_id": tool_call_id,
-            "arguments": arguments,
+            "arguments": json.dumps(arguments, ensure_ascii=False),
             "display_name": display_name or name,
         },
         "session_id": session_id,
@@ -120,12 +120,23 @@ def tool_update(
     }
 
 
+def persisted_bash_result(stdout: str) -> str:
+    # Model the observed large-result branch, not the platform's (unknown) size threshold.
+    raw = stdout.encode("utf-8")
+    preview = raw[:2048].decode("utf-8", errors="ignore")
+    content = (
+        f"<persisted-output>\nOutput too large ({len(raw) / 1024:.1f}KB). Full output saved to: "
+        f"/tmp/openjiuwen_bash_outputs/bash_fixture.txt\n\nPreview (first 2KB):\n{preview}\n...\n</persisted-output>"
+    )
+    return f"success=True data={ {'content': content}!r} error=None"
+
+
 def tool_result(
     session_id: str, request_id: str, tool_name: str, tool_call_id: str, result: str
 ) -> Event:
     return {
         "event_type": "chat.tool_result",
-        "result": result[:RESULT_MAX],
+        "result": result if tool_name == "bash" else result[:RESULT_MAX],
         "tool_name": tool_name,
         "tool_call_id": tool_call_id,
         "session_id": session_id,
@@ -285,7 +296,10 @@ def all_events(session_id: str = "s1", request_id: str = "r1") -> list[Event]:
             r,
             "bash",
             "t1",
-            '{"case_id":"ER-0123456789","runtime_session_id":"erc-fixture","mcp_session_id":null}',
+            persisted_bash_result(
+                '{"tool":"run_eviroute_case","status":"running","case_id":"ER-0123456789","runtime_session_id":"erc-fixture","mcp_session_id":null}\n'
+                + "x" * 4096
+            ),
         ),
         processing_status(s, r, True),
         usage_metadata(s, r, "model-x", 120, 10, 5),
