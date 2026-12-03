@@ -47,3 +47,4 @@ web/coverage/
 
 *.pdf
 /docs/AgentArtDocs/
+/skills/*/assets/endpoint.json
