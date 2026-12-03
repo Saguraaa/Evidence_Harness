@@ -221,8 +221,8 @@ skills/evidenceroute/
 1. 用 live 模式启动 Harness，数据目录单独放在 `.local/live/`。执行 next_steps_guide 第 3.4 步，下面是按 Skill 方案调整后的通过标准：
    - [ ] 调用树里，Agent01 下面有一个「科研案例（bash）」工具节点，它下面挂着案例节点和全部步骤，关联方式是 **observed**；
    - [ ] 「案例执行中」的占位从 bash 调用开始计时，案例数据拉取到之后被替换掉；
-   - [ ] Harness 能用同一把 Key 从本机拉到案例数据。如果一直返回 `found:false`，说明 Skill 调用和 Harness 查询落在了不同的实例上，按 cloud_runbook「待联调核实」第 1 条处理：确认是否单实例，或者经用户批准后改用 SFS Turbo 共享 `EVIDENCEROUTE_DB`；
-   - [ ] 步骤数、阶梯图跳变点数、证据片段数都和 MAS 结果一致；从回答下方的「依据」能定位到调用、状态和证据。
+   - [ ] Harness 能用同一把 Key 从本机拉到案例数据。如果一直返回 `found:false`，先按 cloud_runbook「联调实测结论」第 1 条核对端点、运行时会话与沙箱是否已回收，不直接归因为执行失败；
+   - [ ] 步骤数、阶梯图中的步骤采样点、证据片段数都和 MAS 结果一致（指标不变时不要求跳变）；从回答下方的「依据」能定位到调用、状态和证据。
 2. 继续完成 next_steps_guide 的 3.5、3.6。
 
 ---
